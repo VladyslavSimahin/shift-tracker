@@ -11,18 +11,26 @@ const COEF = {100:1, 125:1.25, 150:1.5, 200:2};
 
 const defTpl = () => {
   const t = {};
-  for (let i = 0; i < 5; i++) t[i] = {start:"08:00", end:"17:30", brk:1};
-  t[5] = {start:"09:00", end:"17:00", brk:1};
+  for (let i = 0; i < 5; i++) t[i] = {start:"08:00", end:"17:30", brk:60};
+  t[5] = {start:"09:00", end:"17:00", brk:60};
   t[6] = {start:"10:00", end:"19:00", brk:0};
   return t;
 };
 const defaults = () => ({
   shifts: {}, payslips: {},
-  settings: {rate:45, workplace:"", sabIn:"16:15", sabOut:"19:30", tpl:defTpl(), email:""}
+  v: 2, sab: {},
+  settings: {rate:45, workplace:"", sabIn:"16:15", sabOut:"19:30", tpl:defTpl(), email:"", normH:8, otH:2, city:"281184", sabMode:"hebcal"}
 });
 let db = load();
 function load() {
-  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) { const x = defaults(); return {...x, ...d, settings:{...x.settings, ...d.settings}}; } } catch(e) {}
+  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) {
+    const x = defaults(), r = {...x, ...d, settings:{...x.settings, ...d.settings}};
+    if (!d.v) {            // v1: перерыв хранился в часах → переводим в минуты
+      for (const k in r.shifts) r.shifts[k].brk = Math.round((r.shifts[k].brk||0)*60);
+      for (const k in r.settings.tpl) if (r.settings.tpl[k]) r.settings.tpl[k].brk = Math.round((r.settings.tpl[k].brk||0)*60);
+      r.v = 2;
+    }
+    return r; } } catch(e) {}
   return defaults();
 }
 const save = () => localStorage.setItem(KEY, JSON.stringify(db));
@@ -49,16 +57,57 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":
 //  - вне шабата: первые 8 ч — 100%, следующие 2 ч — 125%, далее 150%
 //  - «выборы» — всё 200%
 //  - перерыв вычитается из часов вне шабата (с начала смены)
-function calc(key, s) {
-  const st = db.settings, dow0 = pkey(key).getDay();
-  let a = tmin(s.start), b = tmin(s.end); if (b <= a) b += 1440;
-  const sabIn = tmin(st.sabIn), sabOut = tmin(st.sabOut);
-  const mins = [];
-  for (let t = a; t < b; t++) {
-    const wd = (dow0 + Math.floor(t/1440)) % 7, tod = t % 1440;
-    mins.push((wd === 5 && tod >= sabIn) || (wd === 6 && tod < sabOut));
+const CITIES = {"281184":["Иерусалим",40],"293397":["Тель-Авив",18],"294801":["Хайфа",30],"295530":["Беэр-Шева",18],"295277":["Эйлат",18],"293100":["Нетания",18],"293918":["Ашдод",18],"295629":["Ришон-ле-Цион",18],"293788":["Бней-Брак",18],"294640":["Петах-Тиква",18]};
+const dayNum = key => { const [y,m,d] = key.split("-").map(Number); return Math.round(Date.UTC(y,m-1,d)/864e5); };
+const absToStr = n => { const dn = Math.floor(n/1440), t = n - dn*1440, w = new Date(dn*864e5).getUTCDay(); return `${DOW_SH[w]} ${pad(Math.floor(t/60))}:${pad(t%60)}`; };
+const inflight = {};
+async function ensureSab(year) {          // кэш времён шабата/праздников с Hebcal
+  const c = db.settings.city; db.sab[c] = db.sab[c] || {};
+  if (db.sab[c][year] || inflight[c+year]) return;
+  inflight[c+year] = 1;
+  try {
+    const r = await fetch(`https://www.hebcal.com/hebcal?v=1&cfg=json&maj=on&min=off&mod=off&nx=off&year=${year}&month=x&ss=off&mf=off&c=on&geo=geoname&geonameid=${c}&M=on&s=off`);
+    const j = await r.json();
+    db.sab[c][year] = j.items.filter(i => i.category === "candles" || i.category === "havdalah")
+      .map(i => ({t:i.category[0], d:i.date.slice(0,10), m:tmin(i.date.slice(11,16)), n:i.hebrew||""}));
+    save(); if (["calendar","shift","settings"].includes(S.tab)) render();
+  } catch (e) { S.sabErr = true; }
+  delete inflight[c+year];
+}
+function sabIntervals(key) {                 // [{s,e,src}] в абсолютных минутах
+  const st = db.settings, dn = dayNum(key), y = +key.slice(0,4), out = [];
+  const ev = [];
+  if (st.sabMode === "hebcal") for (const yy of [y-1, y, y+1]) for (const e of (db.sab[st.city]||{})[yy] || []) ev.push({t:e.t, a:dayNum(e.d)*1440 + e.m});
+  ev.sort((p,q) => p.a - q.a);
+  let open = null;
+  for (const e of ev) { if (e.t === "c") { if (open === null) open = e.a; } else if (open !== null) { out.push({s:open, e:e.a, src:"hebcal"}); open = null; } }
+  const hasHeb = (db.sab[st.city]||{})[y] && st.sabMode === "hebcal";
+  if (!hasHeb) {                              // запасной вариант: фиксированное время
+    out.length = 0;
+    const fri0 = dn - ((new Date(dn*864e5).getUTCDay() + 2) % 7) - 7;   // пятница не позже чем за неделю до
+    for (let f = fri0; f <= dn + 8; f += 7) out.push({s:f*1440 + tmin(st.sabIn), e:(f+1)*1440 + tmin(st.sabOut), src:"fixed"});
   }
-  let brk = Math.round((s.brk || 0) * 60);
+  return out;
+}
+function sabFor(key, s, a, b) {               // интервал шабата, относящийся к смене (с учётом правок вручную)
+  const base = dayNum(key)*1440, ints = sabIntervals(key);
+  let iv = ints.find(i => i.e > base + a && i.s < base + b);
+  if (!iv) iv = ints.find(i => i.s >= base + a && i.s < base + 1440 + b);   // шабат начнётся позже смены
+  if (!iv) return null;
+  const orig = {...iv};
+  iv = {...iv};
+  if (s.sabIn) iv.s = Math.floor(iv.s/1440)*1440 + tmin(s.sabIn);
+  if (s.sabOut) iv.e = Math.floor(iv.e/1440)*1440 + tmin(s.sabOut);
+  iv.orig = orig; iv.over = !!(s.sabIn || s.sabOut);
+  return iv;
+}
+function calc(key, s) {
+  const st = db.settings;
+  let a = tmin(s.start), b = tmin(s.end); if (b <= a) b += 1440;
+  const base = dayNum(key)*1440, iv = sabFor(key, s, a, b);
+  const mins = [];
+  for (let t = a; t < b; t++) mins.push(!!iv && base + t >= iv.s && base + t < iv.e);
+  let brk = Math.round(+s.brk || 0);
   const paid = [];
   for (const sab of mins) { if (!sab && brk > 0) { brk--; continue; } paid.push(sab); }
   const h = {100:0, 125:0, 150:0, 200:0};
@@ -66,14 +115,14 @@ function calc(key, s) {
     let r;
     if (s.election) r = 200;
     else if (sab || s.holiday) r = 150;
-    else r = i < 480 ? 100 : i < 600 ? 125 : 150;
+    else r = i < st.normH*60 ? 100 : i < (st.normH + st.otH)*60 ? 125 : 150;
     h[r] += 1/60;
   });
   for (const k in h) h[k] = Math.round(h[k]*60)/60;
   const net = paid.length/60;
   const money = {}; let pay = 0;
   for (const k in h) { money[k] = h[k] * st.rate * COEF[k]; pay += money[k]; }
-  return {net, h, money, pay, brkMin: (s.brk||0)*60, total: (b-a)/60, a, b, sabStart: mins.findIndex(x=>x), mins};
+  return {net, h, money, pay, brkMin: Math.round(+s.brk||0), total: (b-a)/60, a, b, sabStart: mins.findIndex(x=>x), mins, iv};
 }
 function dayInfo(key) {            // что показывать в календаре
   const stored = db.shifts[key], today = todayKey();
@@ -122,7 +171,7 @@ function go(tab) {
 function openDraft(key) {
   S.date = key;
   const stored = db.shifts[key], t = db.settings.tpl[pkey(key).getDay()];
-  S.draft = stored ? {...stored} : t ? {...t} : {start:"09:00", end:"17:30", brk:1};
+  S.draft = stored ? {...stored} : t ? {...t} : {start:"09:00", end:"17:30", brk:60};
   S.exists = !!stored;
 }
 
@@ -171,7 +220,7 @@ function vShift() {
   const k = S.date, d = pkey(k), s = S.draft, c = calc(k, s), st = db.settings;
   const total = c.b - c.a;
   const pc = v => (v/total*100);
-  const brkMin = Math.round((s.brk||0)*60);
+  const brkMin = Math.round(+s.brk||0);
   const nonSabMin = c.mins.filter(x=>!x).length;
   // сегменты шкалы: до шабата | перерыв | шабат
   const sabAt = c.mins.findIndex(x=>x);
@@ -183,10 +232,10 @@ function vShift() {
   if (brkMin) seg += `<div class="kbr" style="width:${wbr}%"></div>`;
   if (c.h[150]) seg += `<div class="k150" style="width:${pc(c.h[150]*60)}%">150%</div>`;
   if (c.h[200]) seg += `<div class="k200" style="width:${pc(c.h[200]*60)}%">200%</div>`;
-  const entry = sabAt >= 0 && sabAt > 0 ? `<span class="or">вход шабата ${st.sabIn}</span>` : "";
+  const entry = (c.iv && sabAt > 0) ? `<span class="or">шабат с ${absToStr(c.iv.s).slice(3)}</span>` : "";
   const line = (cls, name, h, m) => `<div class="line"><i class="d ${cls}"></i><span class="n">${name}</span><span class="h">${h}</span><span class="m">${m}</span></div>`;
   let rows = line("", "Всего на смене", fmtH(c.total)+nb+"ч", "").replace('class="d "','class="d" style="background:#eee"');
-  if (brkMin) rows += line("kbr", "Перерыв", "−"+fmtH(brkMin/60)+nb+"ч", "");
+  if (brkMin) rows += line("kbr", "Перерыв", "−"+brkMin+nb+"мин", "");
   if (c.h[100]) rows += line("k100", "Ставка 100%", fmtH(c.h[100])+nb+"ч", sh+nb+fmtM(c.money[100],true));
   if (c.h[125]) rows += line("k125", "Сверхурочные 125%", fmtH(c.h[125])+nb+"ч", sh+nb+fmtM(c.money[125],true));
   if (c.h[150]) rows += line("k150", s.holiday ? "Праздник 150%" : "Шабат/сверх. 150%", fmtH(c.h[150])+nb+"ч", sh+nb+fmtM(c.money[150],true));
@@ -200,20 +249,39 @@ function vShift() {
   </div>
   <div class="card"><div class="between sub"><span>${s.start}</span>${entry}<span>${s.end}</span></div>
     <div class="tl">${seg || ""}</div>
-    ${brkMin ? `<div class="sub">Штриховка — перерыв ${fmtH(brkMin/60)} ч (вычитается автоматически)</div>` : ""}</div>
+    ${brkMin ? `<div class="sub">Штриховка — перерыв ${brkMin} мин (вычитается автоматически)</div>` : ""}</div>
   <div class="card" style="padding:6px 16px">${rows}
     <div class="line total"><span class="n">Итого за смену</span><span class="m" style="width:auto">${sh}${nb}${fmtM(c.pay,true)}</span></div></div>
+  <div class="sub" style="margin-top:14px">Перерыв (неоплачиваемый)</div>
+  <div class="chips" style="margin:8px 0 4px">${[0,15,25,30,45,60].map(v=>`<button class="chip ${+s.brk===v?"on":""}" data-brk="${v}">${v?v+nb+"мин":"Нет"}</button>`).join("")}<button class="chip ${[0,15,25,30,45,60].includes(+s.brk)?"":"on"}" data-brk="custom">${[0,15,25,30,45,60].includes(+s.brk)?"Своё":s.brk+nb+"мин"}</button></div>
+  ${sabCard(k, s, c)}
   <div class="chips">
-    <button class="chip ${s.brk?"on":""}" data-chip="brk">Перерыв 1${nb}ч</button>
     <button class="chip ${s.holiday?"on":""}" data-chip="holiday">Праздник</button>
     <button class="chip ${s.election?"on":""}" data-chip="election">Выборы 200%</button>
     <button class="chip ${s.note?"on":""}" data-chip="note">${s.note ? esc(s.note.slice(0,18)) : "Заметка"}</button>
   </div>
-  <div class="hint">Ставка ${sh}${st.rate}/ч</div>
+  <div class="hint">Ставка ${sh}${st.rate}/ч · 100% первые ${st.normH}${nb}ч, 125% следующие ${st.otH}${nb}ч, дальше 150%</div>
   <button class="cta" data-act="save">Сохранить смену</button>
   ${S.exists ? `<button class="cta ghost" data-act="del">Удалить смену</button>` : ""}`;
 }
 
+function sabCard(k, s, c) {
+  const iv = c.iv, st = db.settings;
+  if (!iv) return `<div class="card sub">В этот день нет шабата/праздника — вся смена по обычным ставкам.</div>`;
+  const src = iv.src === "hebcal" ? `Hebcal · ${CITIES[st.city]?.[0]||"город"}, зажигание свечей` : "фиксированное время из настроек";
+  const o = iv.orig, startsInShift = iv.s < dayNum(k)*1440 + c.b, endsAfter = iv.e > dayNum(k)*1440 + c.a;
+  let verdict = "";
+  const base = dayNum(k)*1440;
+  if (iv.s >= base + c.b) verdict = `<b class="or">Смена закончится до шабата</b> — по ${absToStr(iv.s).slice(3)} вы не работаете.`;
+  else if (iv.s <= base + c.a) verdict = `<b class="or">Вся смена в шабате — 150%.</b>`;
+  else verdict = `<b class="or">150% с ${absToStr(iv.s).slice(3)}</b> — это ${fmtH(Math.round((base+c.b-iv.s)/6)/10)}${nb}ч из смены.`;
+  return `<div class="card"><div class="between"><b>Проверка шабата</b><small class="sub">${src}</small></div>
+    <div style="margin-top:8px">Шабат начинается: <b>${absToStr(iv.s)}</b> · заканчивается: <b>${absToStr(iv.e)}</b></div>
+    <div style="margin-top:6px">${verdict}</div>
+    <div class="row" style="margin-top:8px"><label class="f">Начало шабата<input type="time" id="sab-in" value="${absToStr(iv.s).slice(3)}"></label><label class="f">Конец шабата<input type="time" id="sab-out" value="${absToStr(iv.e).slice(3)}"></label></div>
+    ${iv.over ? `<button class="link" data-act="sabreset">Вернуть авто (${absToStr(o.s).slice(3)} → ${absToStr(o.e).slice(3)})</button>` : `<div class="hint" style="margin-top:6px">Если в вашей фирме шабат считают с другого времени — поправьте здесь, действует только на эту смену.</div>`}
+    ${S.sabErr ? `<div class="hint">Нет связи с Hebcal — использовано запасное время.</div>` : ""}</div>`;
+}
 function periodRange() {
   const t = new Date(), y = t.getFullYear(), m = t.getMonth();
   if (S.period === "week") { const a = new Date(t); a.setDate(t.getDate() - t.getDay()); const b = new Date(a); b.setDate(a.getDate()+6); return [dkey(a), dkey(b)]; }
@@ -286,17 +354,30 @@ function vRecon() {
   ${p.img ? `<div class="card"><img src="${p.img}" style="width:100%;border-radius:12px" alt="תלוש"><button class="link" data-act="rmshot">Удалить скрин</button></div>` : ""}`;
 }
 
+function sabTable() {
+  const st = db.settings, ev = ((db.sab[st.city]||{})[now.getFullYear()] || []).concat((db.sab[st.city]||{})[now.getFullYear()+1] || []);
+  const t = todayKey(), rows = []; let c = null;
+  for (const e of ev) { if (e.t === "c") { if (!c) c = e; } else if (c) { if (e.d >= t) rows.push([c, e]); c = null; } }
+  if (!rows.length) return `<div class="card"><b>Время шабата</b><div class="sub">${S.sabErr ? "Нет связи с Hebcal." : "Загрузка…"}</div></div>`;
+  return `<div class="card"><b>Ближайшие шабаты и праздники</b><div class="sub">${CITIES[st.city]?.[0]} · с какого времени считать 150%</div>
+    ${rows.slice(0,8).map(([c,e]) => { const d = pkey(c.d); return `<div class="line"><span class="n">${DOW_SH[d.getDay()]} ${d.getDate()} ${MON_GEN[d.getMonth()]}</span><span class="h" style="width:auto">${pad(Math.floor(c.m/60))}:${pad(c.m%60)} → ${pad(Math.floor(e.m/60))}:${pad(e.m%60)}</span></div>`; }).join("")}</div>`;
+}
 function vSettings() {
   const st = db.settings;
   const tplRow = i => { const t = st.tpl[i]; return `<div class="between" style="gap:6px;margin-top:10px"><label style="width:34px"><input type="checkbox" data-tplon="${i}" ${t?"checked":""}> </label><b style="width:28px">${DOW_SH[i]}</b>
     <input type="time" data-tpl="${i}.start" value="${t?t.start:"08:00"}" ${t?"":"disabled"}><input type="time" data-tpl="${i}.end" value="${t?t.end:"17:00"}" ${t?"":"disabled"}>
-    <select data-tpl="${i}.brk" ${t?"":"disabled"}><option value="0" ${t&&!t.brk?"selected":""}>без</option><option value="1" ${t&&t.brk?"selected":""}>1 ч</option></select></div>`; };
+    <input type="number" min="0" max="180" step="5" style="width:64px" data-tpl="${i}.brk" value="${t?t.brk:0}" ${t?"":"disabled"} title="перерыв, мин"></div>`; };
   return `
   <div class="head" style="justify-content:flex-start"><button class="circle" data-act="back">‹</button><h1 style="text-align:left;margin:0">Настройки</h1></div>
   <div class="card"><label class="f" style="margin:0">Почасовая ставка, ${sh}<input type="number" step="0.01" inputmode="decimal" data-set="rate" value="${st.rate}"></label>
     <label class="f">Место работы<input data-set="workplace" value="${esc(st.workplace)}" placeholder="например: VERT Lagoon • горячий цех"></label>
-    <div class="row"><label class="f">Вход шабата (пт)<input type="time" data-set="sabIn" value="${st.sabIn}"></label><label class="f">Выход шабата (сб)<input type="time" data-set="sabOut" value="${st.sabOut}"></label></div>
+    <div class="row"><label class="f">Норма дня, ч (100%)<input type="number" step="0.1" data-set="normH" value="${st.normH}"></label><label class="f">Ч по 125%<input type="number" step="0.1" data-set="otH" value="${st.otH}"></label></div>
+    <div class="hint">По закону: 8 ч в день по 100% (8,6 — по соглашению), первые 2 сверхурочных часа 125%, далее 150%.</div>
+    <label class="f">Начало шабата и праздников<select data-set="sabMode"><option value="hebcal" ${st.sabMode==="hebcal"?"selected":""}>Авто (Hebcal — зажигание свечей)</option><option value="fixed" ${st.sabMode==="fixed"?"selected":""}>Фиксированное время</option></select></label>
+    <label class="f">Город (для времени свечей)<select data-set="city">${Object.entries(CITIES).map(([id,[n]])=>`<option value="${id}" ${st.city===id?"selected":""}>${n}</option>`).join("")}</select></label>
+    <div class="row"><label class="f">Вход шабата (пт, фикс.)<input type="time" data-set="sabIn" value="${st.sabIn}"></label><label class="f">Выход шабата (сб, фикс.)<input type="time" data-set="sabOut" value="${st.sabOut}"></label></div>
     <label class="f">Email бухгалтерии<input type="email" data-set="email" value="${esc(st.email||"")}" placeholder="accounting@..."></label></div>
+  ${sabTable()}
   <div class="card"><b>Плановые смены по дням</b><div class="sub">Используются для прогноза и пунктирных дней в календаре</div>${[0,1,2,3,4,5,6].map(tplRow).join("")}</div>
   <div class="card"><b>Данные</b>
     <button class="cta ghost" style="margin-top:12px;padding:14px;font-size:15px" data-act="demo">Загрузить пример данных</button>
@@ -308,7 +389,9 @@ function vSettings() {
 }
 
 /* ---------- рендер и события ---------- */
+function syncSab() { const y = S.tab === "shift" ? +S.date.slice(0,4) : S.y; [y, y + (S.m === 11 || S.tab === "shift" && S.date.slice(5,7) === "12" ? 1 : 0), y - (S.m === 0 ? 1 : 0)].forEach(ensureSab); }
 function render() {
+  if (db.settings.sabMode === "hebcal") syncSab();
   const v = {calendar:vCalendar, shift:vShift, recon:vRecon, stats:vStats, settings:vSettings}[S.tab]();
   $("#screen").innerHTML = v;
   const tabOn = S.tab === "settings" ? "stats" : S.tab;
@@ -323,10 +406,14 @@ document.addEventListener("click", e => {
   if (D.day) { S.date = D.day; return go("shift"); }
   if (D.per) { S.period = D.per; return render(); }
   if (D.rnav) { S.rm += +D.rnav; if (S.rm < 0) { S.rm = 11; S.ry--; } if (S.rm > 11) { S.rm = 0; S.ry++; } return render(); }
+  if (D.brk != null) {
+    if (D.brk === "custom") { const v = prompt("Перерыв, минут", S.draft.brk || 30); if (v === null) return; S.draft.brk = Math.max(0, Math.round(+v) || 0); }
+    else S.draft.brk = +D.brk;
+    return render();
+  }
   if (D.chip) {
     const s = S.draft;
-    if (D.chip === "brk") s.brk = s.brk ? 0 : 1;
-    else if (D.chip === "note") { const n = prompt("Заметка", s.note || ""); if (n === null) return; s.note = n.trim(); }
+    if (D.chip === "note") { const n = prompt("Заметка", s.note || ""); if (n === null) return; s.note = n.trim(); }
     else { s[D.chip] = !s[D.chip]; if (D.chip === "election" && s.election) s.holiday = false; if (D.chip === "holiday" && s.holiday) s.election = false; }
     return render();
   }
@@ -335,9 +422,10 @@ document.addEventListener("click", e => {
   ({
     add: () => { S.date = (S.y === now.getFullYear() && S.m === now.getMonth()) ? todayKey() : `${S.y}-${pad(S.m+1)}-01`; go("shift"); },
     back: () => go("calendar"),
+    sabreset: () => { delete S.draft.sabIn; delete S.draft.sabOut; render(); },
     settings: () => { S.tab = "settings"; render(); window.scrollTo(0,0); },
     save: () => {
-      const s = {...S.draft}; if (!s.note) delete s.note; if (!s.holiday) delete s.holiday; if (!s.election) delete s.election;
+      const s = {...S.draft}; if (!s.note) delete s.note; if (!s.sabIn) delete s.sabIn; if (!s.sabOut) delete s.sabOut; if (!s.holiday) delete s.holiday; if (!s.election) delete s.election;
       db.shifts[S.date] = s; save();
       const d = pkey(S.date); S.y = d.getFullYear(); S.m = d.getMonth(); go("calendar");
     },
@@ -356,9 +444,11 @@ document.addEventListener("change", e => {
   const t = e.target;
   if (t.id === "t-start") { S.draft.start = t.value || S.draft.start; return render(); }
   if (t.id === "t-end") { S.draft.end = t.value || S.draft.end; return render(); }
-  if (t.dataset.set) { const k = t.dataset.set; db.settings[k] = k === "rate" ? (+t.value || 0) : t.value; return save(); }
-  if (t.dataset.tplon != null) { const i = t.dataset.tplon; db.settings.tpl[i] = t.checked ? {start:"08:00", end:"17:00", brk:1} : null; save(); return render(); }
-  if (t.dataset.tpl) { const [i, f] = t.dataset.tpl.split("."); db.settings.tpl[i][f] = f === "brk" ? +t.value : t.value; return save(); }
+  if (t.id === "sab-in") { S.draft.sabIn = t.value || undefined; return render(); }
+  if (t.id === "sab-out") { S.draft.sabOut = t.value || undefined; return render(); }
+  if (t.dataset.set) { const k = t.dataset.set; db.settings[k] = ["rate","normH","otH"].includes(k) ? (+t.value || 0) : t.value; save(); if (k === "city" || k === "sabMode") { S.sabErr = false; syncSab(); } return render(); }
+  if (t.dataset.tplon != null) { const i = t.dataset.tplon; db.settings.tpl[i] = t.checked ? {start:"08:00", end:"17:00", brk:60} : null; save(); return render(); }
+  if (t.dataset.tpl) { const [i, f] = t.dataset.tpl.split("."); db.settings.tpl[i][f] = f === "brk" ? (+t.value||0) : t.value; return save(); }
   if (t.dataset.slip) { const {ym} = reconData(); const p = db.payslips[ym] = db.payslips[ym] || {}; p[t.dataset.slip] = t.value === "" ? null : +t.value; save(); return render(); }
   if (t.id === "imp" && t.files[0]) { t.files[0].text().then(x => { try { const d = JSON.parse(x); if (!d.shifts) throw 0; db = {...defaults(), ...d}; save(); alert("Импортировано"); go("calendar"); } catch { alert("Неверный файл"); } }); }
   if (t.id === "shot" && t.files[0]) {
