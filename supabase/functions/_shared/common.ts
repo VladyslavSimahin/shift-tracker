@@ -2,13 +2,14 @@ import Stripe from "npm:stripe@16";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 export const cors = {
-  "Access-Control-Allow-Origin": Deno.env.get("SITE_ORIGIN") ?? "*",
+  "Access-Control-Allow-Origin": Deno.env.get("SITE_ORIGIN") ?? "null", // задайте SITE_ORIGIN; без него CORS закрыт
+  "Vary": "Origin",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 export const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
-export const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, { httpClient: Stripe.createFetchHttpClient() });
+export const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, { httpClient: Stripe.createFetchHttpClient(), apiVersion: "2024-06-20" });
 
 export const admin = () =>
   createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -24,8 +25,13 @@ export async function userFrom(req: Request) {
 
 /** Возвращаемый адрес должен принадлежать нашему сайту (защита от open redirect). */
 export function safeReturn(url: string | undefined) {
-  const base = Deno.env.get("SITE_URL")!;
-  return url && url.startsWith(base) ? url : base;
+  const base = new URL(Deno.env.get("SITE_URL")!);
+  try {
+    const u = new URL(url ?? "");
+    // тот же origin и путь внутри нашего сайта; query/hash отбрасываем
+    if (u.origin === base.origin && u.pathname.startsWith(base.pathname)) return u.origin + u.pathname;
+  } catch { /* некорректный адрес */ }
+  return base.origin + base.pathname;
 }
 
 /** stripe_customer_id пользователя; создаёт клиента при первом обращении. */

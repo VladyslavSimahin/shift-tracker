@@ -8,7 +8,8 @@
 2. SQL Editor → вставить и выполнить `supabase/schema.sql`.
 3. Authentication → Providers: **Email** включён (при желании отключить Confirm email на время тестов).
 4. Authentication → URL Configuration: **Site URL** = `https://vladyslavsimahin.github.io/shift-tracker/`, добавить его же в Redirect URLs.
-5. Вход по **телефону**: Authentication → Providers → Phone → подключить SMS-провайдера (Twilio Verify/Messagebird). Это платно (около $0.05–0.10 за SMS). Без этого вкладка «Телефон» вернёт ошибку.
+5. Authentication → Sign In / Providers: **Phone выключен** (вход только по почте). Authentication → Policies (Password): минимум 8 символов, включить **Leaked password protection**, **Secure email change**.
+6. Authentication → Rate Limits: оставить значения по умолчанию или ужесточить (вход, регистрация, письма).
 
 ## 2. Stripe (подписка на сайте)
 1. Stripe Dashboard → Product catalog → создать продукт «Premium» с ценой Recurring / Monthly. Скопировать **Price ID** (`price_...`).
@@ -31,15 +32,24 @@ Stripe → Developers → Webhooks → Add endpoint: `https://<ref>.supabase.co/
 
 Проверка: тестовая карта `4242 4242 4242 4242`, любая будущая дата и CVC (режим Test в Stripe).
 
-## 4. Приложения для iOS и Android (Capacitor)
-Требуется: Apple Developer ($99/год), Google Play Console ($25 разово), Xcode / Android Studio.
+## 4. Две версии: Web и App
+
+| | Web (PWA) | App (iOS / Android) |
+|---|---|---|
+| Где | GitHub Pages, ставится на экран «Домой» | App Store / Google Play (Capacitor, папки `ios/`, `android/`) |
+| Оплата | Stripe Checkout | RevenueCat (StoreKit / Play Billing) — Stripe в приложении запрещён правилами магазинов |
+| Обновление | автоматом при `git push` | через публикацию в магазинах |
+
+Сборка приложений (на вашем Mac):
 ```
 npm install
-npx cap add ios && npx cap add android
-npm run ios      # или npm run android
+npm run build            # собирает www/
+npx cap sync
+npm run android          # откроет Android Studio → Run / Build Bundle
+sudo gem install cocoapods && cd ios/App && pod install && cd ../..
+npm run ios              # откроет Xcode → Run / Archive
 ```
-**Важно:** правила Apple и Google запрещают принимать оплату цифровой подписки в приложении через Stripe.
-В нативных приложениях подписка идёт через App Store / Google Play Billing (RevenueCat, `@revenuecat/purchases-capacitor`),
-а статус синхронизируется в таблицу `subscriptions` вебхуком RevenueCat. В коде кнопка оплаты в приложении уже скрыта
-(`Cloud.native`); интеграция RevenueCat добавляется после создания аккаунтов в магазинах.
-Также нужны: политика конфиденциальности, условия, удаление аккаунта в приложении (уже есть).
+Нужны: Apple Developer ($99/год), Google Play Console ($25 разово), Xcode, Android Studio, иконки и скриншоты для магазинов,
+политика конфиденциальности и условия. Удаление аккаунта в приложении уже есть (требование магазинов).
+В нативной сборке кнопка оплаты Stripe скрыта (`Cloud.native`), service worker выключен. Подписка в приложении подключается
+через `@revenuecat/purchases-capacitor`, статус пишется в таблицу `subscriptions` вебхуком RevenueCat (отдельный шаг после создания аккаунтов в магазинах).

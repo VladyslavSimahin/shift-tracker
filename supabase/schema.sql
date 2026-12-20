@@ -1,7 +1,7 @@
 -- Выполнить один раз в Supabase → SQL Editor.
 create table if not exists public.user_data (
   user_id uuid primary key references auth.users(id) on delete cascade,
-  data jsonb not null,
+  data jsonb not null check (pg_column_size(data) < 8000000),  -- защита от переполнения хранилища
   updated_at timestamptz not null default now()
 );
 create table if not exists public.subscriptions (

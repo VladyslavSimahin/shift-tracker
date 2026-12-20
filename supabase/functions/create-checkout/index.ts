@@ -1,4 +1,4 @@
-import { cors, json, stripe, userFrom, customerFor, safeReturn } from "../_shared/common.ts";
+import { cors, json, stripe, userFrom, customerFor, safeReturn, admin } from "../_shared/common.ts";
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -6,6 +6,8 @@ Deno.serve(async (req) => {
     const user = await userFrom(req);
     const { returnUrl } = await req.json().catch(() => ({}));
     const back = safeReturn(returnUrl);
+    const { data: cur } = await admin().from("subscriptions").select("status").eq("user_id", user.id).maybeSingle();
+    if (cur && ["active", "trialing", "past_due"].includes(cur.status)) throw new Error("Подписка уже оформлена — откройте «Управление подпиской»");
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",
       customer: await customerFor(user),

@@ -1,4 +1,5 @@
 "use strict";
+if (window.top !== window.self) { document.documentElement.style.display = "none"; try { window.top.location = window.location.href; } catch (e) {} }
 /* ---------- данные ---------- */
 const KEY = "shifts.v1";
 const MONTHS = ["Январь","Февраль","Март","Апрель","Май","Июнь","Июль","Август","Сентябрь","Октябрь","Ноябрь","Декабрь"];
@@ -21,6 +22,44 @@ const newJob = (n=1, over={}) => ({id:"j"+Date.now().toString(36)+Math.random().
   rate:45, workplace:"", normH:8, otH:2, email:"", tpl:defTpl(), shifts:{}, payslips:{}, ...over});
 const defaults = () => ({v:3, sab:{}, jobs:[newJob(1, {id:"j1", name:"Работа"})],
   settings:{sabIn:"16:15", sabOut:"19:30", city:"281184", sabMode:"hebcal"}});
+/* ---------- проверка данных (из файла, облака, localStorage): только известные поля и допустимые значения ---------- */
+const RE_T = /^([01]\d|2[0-3]):[0-5]\d$/, RE_D = /^\d{4}-\d{2}-\d{2}$/, RE_M = /^\d{4}-\d{2}$/, RE_ID = /^[A-Za-z0-9_-]{1,40}$/;
+const isObj = x => x && typeof x === "object" && !Array.isArray(x);
+const num = (x, lo, hi, def) => { x = +x; return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : def; };
+const str = (x, n) => (typeof x === "string" ? x : "").slice(0, n);
+const cleanShift = x => {
+  if (!isObj(x) || !RE_T.test(x.start) || !RE_T.test(x.end)) return null;
+  const o = {start:x.start, end:x.end, brk:Math.round(num(x.brk, 0, 600, 0))};
+  if (x.holiday === true) o.holiday = true; if (x.election === true) o.election = true;
+  if (x.note) o.note = str(x.note, 200); if (RE_T.test(x.sabIn)) o.sabIn = x.sabIn; if (RE_T.test(x.sabOut)) o.sabOut = x.sabOut;
+  return o;
+};
+function sanitize(r) {
+  const out = {v:3, updatedAt:num(r.updatedAt, 0, 4e12, 0), sab:{}, jobs:[], settings:{}};
+  const st = isObj(r.settings) ? r.settings : {};
+  out.settings = {sabIn:RE_T.test(st.sabIn) ? st.sabIn : "16:15", sabOut:RE_T.test(st.sabOut) ? st.sabOut : "19:30",
+    city:/^\d{4,8}$/.test(String(st.city)) ? String(st.city) : "281184", sabMode:st.sabMode === "fixed" ? "fixed" : "hebcal"};
+  if (isObj(r.sab)) for (const c in r.sab) if (/^\d{4,8}$/.test(c) && isObj(r.sab[c])) { out.sab[c] = {};
+    for (const y in r.sab[c]) if (/^\d{4}$/.test(y) && Array.isArray(r.sab[c][y])) out.sab[c][y] = r.sab[c][y].filter(e => isObj(e) && (e.t === "c" || e.t === "h") && RE_D.test(e.d) && Number.isFinite(+e.m)).slice(0, 400).map(e => ({t:e.t, d:e.d, m:num(e.m, 0, 1439, 0)})); }
+  const seen = new Set();
+  for (const j of (Array.isArray(r.jobs) ? r.jobs : []).slice(0, 20)) {
+    if (!isObj(j)) continue;
+    let id = RE_ID.test(j.id) && !seen.has(j.id) ? j.id : "j" + Math.random().toString(36).slice(2, 10); seen.add(id);
+    const o = {id, name:str(j.name, 60) || "Работа", color:COLORS.includes(j.color) ? j.color : COLORS[0], rate:num(j.rate, 0, 10000, 45), workplace:str(j.workplace, 100),
+      normH:num(j.normH, 0, 24, 8), otH:num(j.otH, 0, 24, 2), email:/^[^\s@<>"']{1,64}@[^\s@<>"']{1,100}$/.test(j.email) ? j.email : "", tpl:{}, shifts:{}, payslips:{}};
+    if (isObj(j.tpl)) for (let i = 0; i < 7; i++) { const t = cleanShift(j.tpl[i]); if (t) { delete t.note; o.tpl[i] = {start:t.start, end:t.end, brk:t.brk}; } else o.tpl[i] = null; }
+    else o.tpl = defTpl();
+    if (isObj(j.shifts)) for (const k of Object.keys(j.shifts).slice(0, 5000)) if (RE_D.test(k)) { const sh = cleanShift(j.shifts[k]); if (sh) o.shifts[k] = sh; }
+    if (isObj(j.payslips)) for (const k of Object.keys(j.payslips).slice(0, 120)) if (RE_M.test(k) && isObj(j.payslips[k])) {
+      const p = j.payslips[k], q = {};
+      for (const f of ["h100","h125","h150","h200","gross"]) q[f] = p[f] === null || p[f] === "" || p[f] === undefined ? null : num(p[f], 0, 1e7, null);
+      if (typeof p.img === "string" && p.img.length < 2e6 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p.img)) q.img = p.img;
+      o.payslips[k] = q; }
+    out.jobs.push(o);
+  }
+  if (!out.jobs.length) out.jobs = defaults().jobs;
+  return out;
+}
 let db = load();
 function migrate(d) {
   const x = defaults(), r = {...x, ...d, settings:{...x.settings, ...(d.settings||{})}};
@@ -37,8 +76,7 @@ function migrate(d) {
     delete r.shifts; delete r.payslips;
   }
   r.v = 3;
-  if (!r.jobs.length) r.jobs = [newJob(1, {id:"j1", name:"Работа"})];
-  return r;
+  return sanitize(r);
 }
 function load() {
   try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) return migrate(d); } catch(e) {}
@@ -60,7 +98,7 @@ const fmtM = (v, dec=false) => {
 };
 const sh = "₪";
 const $ = (s, r=document) => r.querySelector(s);
-const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const esc = s => String(s).replace(/[&<>"'`]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;","`":"&#96;"}[c]));
 
 /* ---------- расчёт ---------- */
 // Возвращает часы по ставкам и сумму. Правила:
@@ -421,8 +459,9 @@ function vSettings() {
   <div class="card"><b>Данные</b>
     <button class="cta ghost" style="margin-top:12px;padding:14px;font-size:15px" data-act="demo">Загрузить пример данных</button>
     <button class="cta ghost" style="margin-top:10px;padding:14px;font-size:15px" data-act="export">Экспорт в файл</button>
-    <button class="cta ghost" style="margin-top:10px;padding:14px;font-size:15px" data-act="import">Импорт из файла</button>
-    <input type="file" id="imp" accept="application/json" hidden>
+    <button class="cta ghost" style="margin-top:10px;padding:14px;font-size:15px" data-act="import">${isPremium() ? "" : "🔒 "}Импорт из файла (JSON, CSV)</button>
+    <button class="link" data-act="csvtpl">Скачать шаблон CSV</button>
+    <input type="file" id="imp" accept=".json,.csv,application/json,text/csv" hidden>
     <button class="cta ghost" style="margin-top:10px;padding:14px;font-size:15px;color:#c00" data-act="wipe">Удалить все данные</button></div>
   <div class="hint">${Cloud.user ? "Данные синхронизируются с облаком." : "Данные хранятся только на этом устройстве (localStorage)."}</div>`;
 }
@@ -481,7 +520,8 @@ document.addEventListener("click", e => {
     demo: () => { loadDemo(); alert("Пример данных загружен"); go("calendar"); },
     wipe: () => { if (confirm("Удалить ВСЕ данные?")) { db = defaults(); save(); go("calendar"); } },
     export: () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 1)], {type:"application/json"})); a.download = `shifts-${todayKey()}.json`; a.click(); },
-    import: () => $("#imp").click(),
+    import: () => { if (!isPremium()) { S.payWhy = "Импорт данных"; S.tab = "paywall"; return render(); } $("#imp").click(); },
+    csvtpl: () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeffдата;начало;конец;перерыв_мин;работа;заметка\n2026-12-14;08:00;17:30;60;Кафе;\n15.12.2026;18:00;22:00;0;Подработка;вечер\n"], {type:"text/csv"})); a.download = "shifts-template.csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); },
     shot: () => $("#shot").click(),
     rmshot: () => { const {ym, job} = reconData(); delete job.payslips[ym].img; save(); render(); },
     mail: mail,
@@ -499,7 +539,12 @@ document.addEventListener("change", e => {
   if (t.dataset.tplon != null) { const i = t.dataset.tplon; setJob().tpl[i] = t.checked ? {start:"08:00", end:"17:00", brk:60} : null; save(); return render(); }
   if (t.dataset.tpl) { const [i, f] = t.dataset.tpl.split("."); setJob().tpl[i][f] = f === "brk" ? (+t.value||0) : t.value; return save(); }
   if (t.dataset.slip) { const {ym, job} = reconData(); const p = job.payslips[ym] = job.payslips[ym] || {}; p[t.dataset.slip] = t.value === "" ? null : +t.value; save(); return render(); }
-  if (t.id === "imp" && t.files[0]) { t.files[0].text().then(x => { try { const d = JSON.parse(x); if (!d.shifts && !d.jobs) throw 0; db = migrate(d); save(); alert("Импортировано"); go("calendar"); } catch { alert("Неверный файл"); } }); }
+  if (t.id === "imp" && t.files[0]) {
+    const f = t.files[0]; t.value = "";
+    if (!isPremium()) { S.payWhy = "Импорт данных"; S.tab = "paywall"; return render(); }
+    if (f.size > 6e6) return alert("Файл слишком большой (максимум 6 МБ)");
+    f.text().then(x => importText(x, f.name)).catch(() => alert("Не удалось прочитать файл"));
+  }
   if (t.id === "shot" && t.files[0]) {
     const img = new Image(), r = new FileReader();
     r.onload = () => { img.onload = () => {
@@ -513,6 +558,63 @@ document.addEventListener("change", e => {
   }
 });
 
+/* ---------- импорт ---------- */
+function parseCSV(text) {
+  text = text.replace(/^\ufeff/, "");
+  const delim = (text.split("\n")[0].match(/;/g) || []).length >= (text.split("\n")[0].match(/,/g) || []).length ? ";" : ",";
+  const rows = []; let row = [], cur = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i+1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"') q = true;
+    else if (c === delim) { row.push(cur); cur = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i+1] === "\n") i++; row.push(cur); cur = ""; if (row.some(x => x.trim())) rows.push(row); row = []; }
+    else cur += c;
+    if (rows.length > 6000) break;
+  }
+  row.push(cur); if (row.some(x => x.trim())) rows.push(row);
+  return rows;
+}
+const normDate = x => { x = x.trim(); let m;
+  if ((m = x.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) return `${m[1]}-${pad(+m[2])}-${pad(+m[3])}`;
+  if ((m = x.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})$/))) return `${m[3]}-${pad(+m[2])}-${pad(+m[1])}`;
+  return ""; };
+const normTime = x => { const m = x.trim().match(/^(\d{1,2})[:.](\d{2})$/); return m && +m[1] < 24 && +m[2] < 60 ? `${pad(+m[1])}:${m[2]}` : ""; };
+function csvToShifts(text) {
+  const rows = parseCSV(text); if (!rows.length) return {items:[], bad:0};
+  const H = rows[0].map(x => x.trim().toLowerCase()), hasHead = H.some(x => /[a-zа-я]/.test(x)) && !normDate(H[0]);
+  const col = (names, def) => { const i = H.findIndex(h => names.some(n => h.startsWith(n))); return hasHead ? i : def; };
+  const ci = {date:col(["дата","date"],0), start:col(["нач","start"],1), end:col(["кон","end"],2), brk:col(["пер","break"],3), job:col(["раб","job","work"],4), note:col(["зам","note"],5)};
+  const items = []; let bad = 0;
+  for (const r of rows.slice(hasHead ? 1 : 0)) {
+    const g = k => ci[k] >= 0 && r[ci[k]] != null ? r[ci[k]] : "";
+    const key = normDate(g("date")), a = normTime(g("start")), b = normTime(g("end"));
+    if (!key || !a || !b) { bad++; continue; }
+    const sh = {start:a, end:b, brk:Math.round(num(g("brk").replace(",", "."), 0, 600, 0))};
+    if (g("note").trim()) sh.note = str(g("note").trim(), 200);
+    items.push({key, job:str(g("job").trim(), 60), shift:sh});
+  }
+  return {items, bad};
+}
+function importText(x, name) {
+  if (/\.csv$/i.test(name) || !/^\s*[{[]/.test(x)) {
+    const {items, bad} = csvToShifts(x);
+    if (!items.length) return alert("В файле не найдено ни одной смены. Скачайте шаблон CSV в настройках.");
+    if (!confirm(`Найдено смен: ${items.length}${bad ? ` (пропущено строк с ошибками: ${bad})` : ""}.\nСмены на те же даты будут заменены. Импортировать?`)) return;
+    for (const it of items) {
+      let j = it.job ? db.jobs.find(q => q.name.toLowerCase() === it.job.toLowerCase()) : null;
+      if (!j) { if (it.job && db.jobs.length < 20) { j = newJob(db.jobs.length + 1, {name:it.job}); db.jobs.push(j); } else j = it.job ? db.jobs[0] : (S.job !== "all" ? J(S.job) : db.jobs[0]); }
+      j.shifts[it.key] = it.shift;
+    }
+    save(); alert(`Импортировано смен: ${items.length}`); return go("calendar");
+  }
+  try {
+    const d = JSON.parse(x); if (!isObj(d) || (!d.shifts && !d.jobs)) throw 0;
+    const nd = migrate(d), n = nd.jobs.reduce((a, j) => a + Object.keys(j.shifts).length, 0);
+    if (!confirm(`Файл: работ ${nd.jobs.length}, смен ${n}.\nВСЕ текущие данные на этом устройстве будут заменены. Продолжить?`)) return;
+    nd.sab = db.sab; db = nd; save(); S.job = "all"; S.sjob = S.rjob = S.setJob = null; alert("Импортировано"); go("calendar");
+  } catch { alert("Неверный файл"); }
+}
 function mail() {
   const {a, ym, p, job:st} = reconData();
   const sl = {100:+p.h100||0,125:+p.h125||0,150:+p.h150||0,200:+p.h200||0};
@@ -540,4 +642,4 @@ function loadDemo() {
 document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => go(b.dataset.tab)));
 render();
 Cloud.init();
-if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(()=>{});
+if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !Cloud.native) navigator.serviceWorker.register("sw.js").catch(()=>{});

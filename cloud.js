@@ -2,7 +2,7 @@
 /* Вход (почта/телефон + пароль), облачная синхронизация, подписка Premium. */
 const CFG = Object.assign({supabaseUrl:"", supabaseAnonKey:"", price:"₪19 / мес"}, window.APP_CONFIG || {});
 const Cloud = {on: !!(CFG.supabaseUrl && CFG.supabaseAnonKey), sb:null, user:null, sub:null, ready:false,
-  mode:"login", method:"email", step:"form", f:{email:"", phone:"", pass:""}, msg:"", err:"", busy:false, recovery:false, dirty:false,
+  mode:"login", f:{email:"", pass:""}, msg:"", err:"", busy:false, recovery:false, dirty:false,
   native: !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())};
 try { Cloud.sub = JSON.parse(localStorage.getItem("shifts.sub")); } catch {}
 const getLS = () => +localStorage.getItem("shifts.sync") || 0;
@@ -14,13 +14,13 @@ function isPremium() {
   const s = Cloud.sub;                                  // кэш статуса хранится локально — работает и офлайн
   return !!s && ["active","trialing"].includes(s.status) && new Date(s.current_period_end) > Date.now() - 2*864e5;
 }
-const BENEFITS = ["Несколько работ с разными ставками", "Сверка с расчётным листком (תלוש) и письмо в бухгалтерию", "Авто-время шабата и праздников (Hebcal) + проверка и правка", "Статистика: недели, месяцы, год, из чего сложилась зарплата"];
+const BENEFITS = ["Несколько работ с разными ставками", "Сверка с расчётным листком (תלוש) и письмо в бухгалтерию", "Авто-время шабата и праздников (Hebcal) + проверка и правка", "Статистика: недели, месяцы, год, из чего сложилась зарплата", "Импорт данных из файла (JSON и CSV)"];
 
 /* ---- вспомогательное ---- */
 function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
-const tr = m => ({"Invalid login credentials":"Неверная почта/телефон или пароль","User already registered":"Такой пользователь уже есть — войдите","Email not confirmed":"Почта не подтверждена — проверьте письмо",
+const tr = m => ({"Invalid login credentials":"Неверная почта или пароль","User already registered":"Такой пользователь уже есть — войдите","Email not confirmed":"Почта не подтверждена — проверьте письмо",
   "Token has expired or is invalid":"Код неверный или устарел","Password should be at least 6 characters":"Пароль слишком короткий"}[m] || m);
-function normPhone(p) { p = p.replace(/[^\d+]/g, ""); if (p.startsWith("+")) return p; if (p.startsWith("00")) return "+" + p.slice(2); if (p.startsWith("0")) return "+972" + p.slice(1); return "+" + p; }
+const goStripe = u => { if (!/^https:\/\/(checkout|billing)\.stripe\.com\//.test(String(u))) throw new Error("Некорректный адрес оплаты"); location.href = u; };
 async function callFn(name, body) {
   const {data:{session}} = await Cloud.sb.auth.getSession();
   if (!session) throw new Error("Сначала войдите в аккаунт");
@@ -31,7 +31,7 @@ async function callFn(name, body) {
 /* ---- инициализация ---- */
 Cloud.init = async () => {
   if (!Cloud.on) return;
-  try { await loadScript("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"); }
+  try { await loadScript("vendor/supabase.min.js"); }
   catch { Cloud.err = "Нет связи с сервером — работаем офлайн"; return; }
   Cloud.sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:true}});
   Cloud.sb.auth.onAuthStateChange((ev, session) => {
@@ -86,29 +86,25 @@ Cloud.pull = async () => {
 Cloud.act = async (a) => {
   const [k, v] = a.split(":");
   const done = () => { Cloud.busy = false; render(); };
-  if (k === "authgo") { Cloud.err = ""; Cloud.msg = ""; Cloud.step = "form"; S.tab = "auth"; return render(); }
+  if (k === "authgo") { Cloud.err = ""; Cloud.msg = ""; S.tab = "auth"; return render(); }
   if (k === "mode") { Cloud.mode = v; Cloud.err = Cloud.msg = ""; return render(); }
-  if (k === "method") { Cloud.method = v; Cloud.err = Cloud.msg = ""; return render(); }
   if (k === "skip") { Cloud.recovery = false; return go("calendar"); }
   if (k === "paywall") { S.payWhy = v || ""; S.tab = "paywall"; return render(); }
   if (!Cloud.sb) { Cloud.err = "Сервер недоступен"; return render(); }
   Cloud.busy = true; Cloud.err = Cloud.msg = ""; render();
-  const email = Cloud.f.email.trim(), phone = normPhone(Cloud.f.phone || ""), pass = Cloud.f.pass;
+  const email = Cloud.f.email.trim(), pass = Cloud.f.pass;
   try {
     if (k === "submit") {
-      if (Cloud.method === "email" ? !/^\S+@\S+\.\S+$/.test(email) : phone.length < 9) throw new Error(Cloud.method === "email" ? "Введите правильную почту" : "Введите номер телефона");
-      if (pass.length < 8) throw new Error("Пароль — минимум 8 символов");
-      const id = Cloud.method === "email" ? {email} : {phone};
+      if (!/^\S+@\S+\.\S+$/.test(email) || email.length > 120) throw new Error("Введите правильную почту");
+      if (pass.length < 8 || pass.length > 72) throw new Error("Пароль — от 8 до 72 символов");
       if (Cloud.mode === "signup") {
-        const {data, error} = await Cloud.sb.auth.signUp({...id, password:pass, options:{emailRedirectTo:location.origin + location.pathname}});
+        const {data, error} = await Cloud.sb.auth.signUp({email, password:pass, options:{emailRedirectTo:location.origin + location.pathname}});
         if (error) throw error;
-        if (!data.session) { if (Cloud.method === "phone") { Cloud.step = "otp"; Cloud.msg = "Мы отправили SMS с кодом"; } else Cloud.msg = "Мы отправили письмо — подтвердите почту и затем войдите."; }
+        if (!data.session) Cloud.msg = "Мы отправили письмо — подтвердите почту и затем войдите.";
         else go("calendar");
       } else {
-        const {error} = await Cloud.sb.auth.signInWithPassword({...id, password:pass}); if (error) throw error; go("calendar");
+        const {error} = await Cloud.sb.auth.signInWithPassword({email, password:pass}); if (error) throw error; go("calendar");
       }
-    } else if (k === "otp") {
-      const {error} = await Cloud.sb.auth.verifyOtp({phone, token:(Cloud.f.code || "").trim(), type:"sms"}); if (error) throw error; Cloud.step = "form"; go("calendar");
     } else if (k === "forgot") {
       if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error("Введите почту, на которую придёт письмо");
       const {error} = await Cloud.sb.auth.resetPasswordForEmail(email, {redirectTo:location.origin + location.pathname}); if (error) throw error; Cloud.msg = "Письмо для смены пароля отправлено";
@@ -120,9 +116,9 @@ Cloud.act = async (a) => {
       await Cloud.flush(); await Cloud.sb.auth.signOut(); db = defaults(); localStorage.setItem(KEY, JSON.stringify(db)); setLS(0); S.job = "all"; S.sjob = S.rjob = S.setJob = null; Cloud.f.pass = ""; go("calendar");
     } else if (k === "subscribe") {
       if (!Cloud.user) { Cloud.busy = false; Cloud.msg = "Сначала войдите или создайте аккаунт"; S.tab = "auth"; return render(); }
-      const j = await callFn("create-checkout", {returnUrl:location.origin + location.pathname}); location.href = j.url; return;
+      const j = await callFn("create-checkout", {returnUrl:location.origin + location.pathname}); goStripe(j.url); return;
     } else if (k === "portal") {
-      const j = await callFn("customer-portal", {returnUrl:location.origin + location.pathname}); location.href = j.url; return;
+      const j = await callFn("customer-portal", {returnUrl:location.origin + location.pathname}); goStripe(j.url); return;
     } else if (k === "delete") {
       if (!confirm("Удалить аккаунт и все данные в облаке? Это нельзя отменить. Активную подписку сначала отмените через «Управление подпиской».")) { Cloud.busy = false; return render(); }
       await callFn("delete-account"); await Cloud.sb.auth.signOut(); Cloud.msg = "Аккаунт удалён"; go("calendar");
@@ -137,19 +133,15 @@ const msgBox = () => (Cloud.err ? `<div class="alert err">${esc(Cloud.err)}</div
 function vAuth() {
   const C = Cloud, b = C.busy ? "disabled" : "";
   const head = `<div class="head" style="justify-content:flex-start"><button class="circle" data-cact="skip">‹</button><h1 style="text-align:left;margin:0">${C.recovery ? "Новый пароль" : C.mode === "login" ? "Вход" : "Регистрация"}</h1></div>`;
-  if (C.recovery) return `${head}<div class="card"><label class="f" style="margin:0">Новый пароль<input type="password" autocomplete="new-password" data-f="pass" value="${esc(C.f.pass)}"></label>${msgBox()}<button class="cta" ${b} data-cact="setpass">Сохранить пароль</button></div>`;
-  if (C.step === "otp") return `${head}<div class="card"><div class="sub">Код из SMS для ${esc(normPhone(C.f.phone))}</div><label class="f">Код<input inputmode="numeric" autocomplete="one-time-code" data-f="code" value="${esc(C.f.code || "")}"></label>${msgBox()}<button class="cta" ${b} data-cact="otp">Подтвердить</button></div>`;
-  const seg = (items, cur, kind) => `<div class="seg" style="margin-top:12px">${items.map(([k, l]) => `<button class="${cur === k ? "on" : ""}" data-cact="${kind}:${k}">${l}</button>`).join("")}</div>`;
+  if (C.recovery) return `${head}<div class="card"><label class="f" style="margin:0">Новый пароль<input type="password" autocomplete="new-password" maxlength="72" data-f="pass" value="${esc(C.f.pass)}"></label>${msgBox()}<button class="cta" ${b} data-cact="setpass">Сохранить пароль</button></div>`;
   return `${head}
-  ${seg([["login","Вход"],["signup","Регистрация"]], C.mode, "mode")}
-  ${seg([["email","Почта"],["phone","Телефон"]], C.method, "method")}
+  <div class="seg" style="margin-top:12px">${[["login","Вход"],["signup","Регистрация"]].map(([k, l]) => `<button class="${C.mode === k ? "on" : ""}" data-cact="mode:${k}">${l}</button>`).join("")}</div>
   <div class="card">
-    ${C.method === "email" ? `<label class="f" style="margin:0">Почта<input type="email" autocomplete="email" data-f="email" value="${esc(C.f.email)}" placeholder="name@example.com"></label>`
-      : `<label class="f" style="margin:0">Телефон<input type="tel" autocomplete="tel" data-f="phone" value="${esc(C.f.phone)}" placeholder="+972 50 123 4567"></label>`}
-    <label class="f">Пароль (от 8 символов)<input type="password" autocomplete="${C.mode === "login" ? "current-password" : "new-password"}" data-f="pass" value="${esc(C.f.pass)}"></label>
+    <label class="f" style="margin:0">Почта<input type="email" autocomplete="email" maxlength="120" data-f="email" value="${esc(C.f.email)}" placeholder="name@example.com"></label>
+    <label class="f">Пароль (от 8 символов)<input type="password" autocomplete="${C.mode === "login" ? "current-password" : "new-password"}" maxlength="72" data-f="pass" value="${esc(C.f.pass)}"></label>
     ${msgBox()}
     <button class="cta" ${b} data-cact="submit">${C.busy ? "Подождите…" : C.mode === "login" ? "Войти" : "Создать аккаунт"}</button>
-    ${C.mode === "login" && C.method === "email" ? `<button class="link" data-cact="forgot">Забыли пароль?</button>` : ""}
+    ${C.mode === "login" ? `<button class="link" data-cact="forgot">Забыли пароль?</button>` : ""}
   </div>
   <button class="link" data-cact="skip" style="display:block;margin:6px auto">Продолжить без аккаунта</button>
   <div class="hint">Аккаунт нужен, чтобы данные были на всех устройствах и чтобы оформить Premium. Без аккаунта данные хранятся только на этом устройстве.</div>`;
@@ -168,7 +160,7 @@ function vPaywall() {
 function vAccount() {
   if (!Cloud.on) return "";
   if (!Cloud.user) return `<div class="card"><b>Аккаунт</b><div class="sub">Войдите, чтобы данные синхронизировались между устройствами и чтобы оформить Premium.</div>${msgBox()}<button class="cta" style="margin-top:12px;padding:14px;font-size:16px" data-cact="authgo">Войти или создать аккаунт</button></div>`;
-  const u = Cloud.user, who = u.email || u.phone || "", prem = isPremium(), s = Cloud.sub;
+  const u = Cloud.user, who = u.email || "", prem = isPremium(), s = Cloud.sub;
   return `<div class="card"><div class="between"><b>Аккаунт</b><span class="badgep ${prem ? "on" : ""}">${prem ? "Premium" : "Бесплатный"}</span></div>
     <div class="sub" style="margin-top:4px">${esc(who)}</div>
     ${prem && s ? `<div class="sub">${s.cancel_at_period_end ? "Подписка закончится" : "Следующее списание"}: ${new Date(s.current_period_end).toLocaleDateString("ru-RU")}</div>` : ""}

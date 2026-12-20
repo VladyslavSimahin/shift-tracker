@@ -1,5 +1,8 @@
 {
   "appId": "com.shifttracker.app",
   "appName": "Учёт смен",
-  "webDir": "www"
+  "webDir": "www",
+  "server": { "androidScheme": "https", "cleartext": false },
+  "ios": { "contentInset": "always" },
+  "android": { "allowMixedContent": false }
 }
