@@ -9,11 +9,7 @@ const getLS = () => +localStorage.getItem("shifts.sync") || 0;
 const setLS = t => localStorage.setItem("shifts.sync", String(t));
 
 /* ---- тариф ---- */
-function isPremium() {
-  if (!Cloud.on) return true;                          // локальный режим (облако не подключено): всё открыто
-  const s = Cloud.sub;                                  // кэш статуса хранится локально — работает и офлайн
-  return !!s && ["active","trialing"].includes(s.status) && new Date(s.current_period_end) > Date.now() - 2*864e5;
-}
+function isPremium() { return !!Cloud.px; }          // true только если сервер отдал premium-модуль (см. Cloud.syncPx)
 const BENEFITS = ["Несколько работ с разными ставками", "Сверка с расчётным листком (תלוש) и письмо в бухгалтерию", "Авто-время шабата и праздников (Hebcal) + проверка и правка", "Статистика: недели, месяцы, год, из чего сложилась зарплата", "Импорт данных из файла (JSON и CSV)"];
 
 /* ---- вспомогательное ---- */
@@ -29,8 +25,30 @@ async function callFn(name, body) {
 }
 
 /* ---- инициализация ---- */
+/* Premium-код не лежит на сайте: сервер отдаёт его по JWT только при активной подписке (функция premium-bundle).
+   Без модуля платные функции физически отсутствуют в приложении — флагом в DevTools их не включить. */
+const PXKEY = "shifts.px";
+async function runPx(code) {
+  const u = URL.createObjectURL(new Blob([code], {type:"text/javascript"}));
+  try { await loadScript(u); } finally { URL.revokeObjectURL(u); }
+}
+Cloud.bootPx = async () => {                 // офлайн-запуск из кэша (кэш есть только у тех, кому сервер уже выдавал код)
+  try { const c = JSON.parse(localStorage.getItem(PXKEY)); if (c && typeof c.code === "string" && c.exp > Date.now()) { Cloud.pxUid = c.uid; await runPx(c.code); return; } } catch {}
+  localStorage.removeItem(PXKEY);
+};
+Cloud.syncPx = async () => {
+  const s = Cloud.sub, on = !!s && ["active","trialing"].includes(s.status) && new Date(s.current_period_end) > Date.now() - 2*864e5;
+  if (Cloud.pxUid && Cloud.user && Cloud.pxUid !== Cloud.user.id) { localStorage.removeItem(PXKEY); return location.reload(); }
+  if (!on) { const had = Cloud.px; localStorage.removeItem(PXKEY); if (had) location.reload(); return; }
+  try {
+    const j = await callFn("premium-bundle");
+    localStorage.setItem(PXKEY, JSON.stringify({code:j.code, exp:new Date(s.current_period_end).getTime() + 2*864e5, uid:Cloud.user.id}));
+    if (!Cloud.px) { await runPx(j.code); render(); }
+  } catch (e) { Cloud.err = "Не удалось загрузить Premium: " + (e.message || e); }
+};
 Cloud.init = async () => {
-  if (!Cloud.on) return;
+  if (!Cloud.on) { if (CFG.devPremium) { try { await loadScript("premium.js"); } catch {} } return; }   // devPremium — только для локальной разработки
+  await Cloud.bootPx(); if (Cloud.px) render();
   try { await loadScript("vendor/supabase.min.js"); }
   catch { Cloud.err = "Нет связи с сервером — работаем офлайн"; return; }
   Cloud.sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:true}});
@@ -43,14 +61,15 @@ Cloud.init = async () => {
   const q = new URLSearchParams(location.search);
   if (q.get("checkout") === "success") {
     history.replaceState({}, "", location.pathname); Cloud.msg = "Оплата прошла — активируем Premium…";
-    for (let i = 0; i < 10; i++) { await new Promise(r => setTimeout(r, 2000)); if (Cloud.user) { await Cloud.fetchSub(); if (isPremium()) { Cloud.msg = "Premium активирован. Спасибо!"; break; } } }
+    for (let i = 0; i < 10; i++) { await new Promise(r => setTimeout(r, 2000)); if (Cloud.user) { await Cloud.fetchSub(); await Cloud.syncPx(); if (isPremium()) { Cloud.msg = "Premium активирован. Спасибо!"; break; } } }
     render();
   } else if (q.get("checkout") === "cancel") history.replaceState({}, "", location.pathname);
 };
-Cloud.afterLogin = async () => { await Cloud.fetchSub(); await Cloud.pull(); };
+Cloud.afterLogin = async () => { const ok = await Cloud.fetchSub(); if (ok) await Cloud.syncPx(); await Cloud.pull(); };
 Cloud.fetchSub = async () => {
-  const {data} = await Cloud.sb.from("subscriptions").select("status,current_period_end,cancel_at_period_end").eq("user_id", Cloud.user.id).maybeSingle();
-  Cloud.sub = data || null; localStorage.setItem("shifts.sub", JSON.stringify(Cloud.sub));
+  const {data, error} = await Cloud.sb.from("subscriptions").select("status,current_period_end,cancel_at_period_end").eq("user_id", Cloud.user.id).maybeSingle();
+  if (error) return false;                       // офлайн/ошибка — оставляем прежний статус и кэш
+  Cloud.sub = data || null; localStorage.setItem("shifts.sub", JSON.stringify(Cloud.sub)); return true;
 };
 
 /* ---- синхронизация (вся база одной записью, побеждает более новая) ---- */
@@ -60,7 +79,7 @@ Cloud.flush = async () => {
   clearTimeout(pushT); if (!Cloud.user || !Cloud.sb || !Cloud.dirty) return;
   const t = db.updatedAt || Date.now();
   const {error} = await Cloud.sb.from("user_data").upsert({user_id:Cloud.user.id, data:{...db, sab:{}}, updated_at:new Date(t).toISOString()});
-  if (!error) { Cloud.dirty = false; setLS(t); Cloud.err = ""; } else Cloud.err = "Не удалось синхронизировать данные";
+  if (!error) { Cloud.dirty = false; setLS(t); Cloud.err = ""; } else Cloud.err = /PREMIUM_REQUIRED/.test(error.message || "") ? "Несколько работ и сверка синхронизируются только с Premium" : "Не удалось синхронизировать данные";
 };
 Cloud.pull = async () => {
   if (!Cloud.user) return;
@@ -113,7 +132,7 @@ Cloud.act = async (a) => {
       const {error} = await Cloud.sb.auth.updateUser({password:pass}); if (error) throw error; Cloud.recovery = false; Cloud.f.pass = ""; go("calendar");
     } else if (k === "logout") {
       if (!confirm("Выйти? Данные сохранены в облаке и вернутся при входе.")) { Cloud.busy = false; return render(); }
-      await Cloud.flush(); await Cloud.sb.auth.signOut(); db = defaults(); localStorage.setItem(KEY, JSON.stringify(db)); setLS(0); S.job = "all"; S.sjob = S.rjob = S.setJob = null; Cloud.f.pass = ""; go("calendar");
+      await Cloud.flush(); await Cloud.sb.auth.signOut(); db = defaults(); localStorage.setItem(KEY, JSON.stringify(db)); setLS(0); S.job = "all"; S.sjob = S.rjob = S.setJob = null; Cloud.f.pass = ""; localStorage.removeItem(PXKEY); location.reload(); return;
     } else if (k === "subscribe") {
       if (!Cloud.user) { Cloud.busy = false; Cloud.msg = "Сначала войдите или создайте аккаунт"; S.tab = "auth"; return render(); }
       const j = await callFn("create-checkout", {returnUrl:location.origin + location.pathname}); goStripe(j.url); return;
@@ -121,7 +140,7 @@ Cloud.act = async (a) => {
       const j = await callFn("customer-portal", {returnUrl:location.origin + location.pathname}); goStripe(j.url); return;
     } else if (k === "delete") {
       if (!confirm("Удалить аккаунт и все данные в облаке? Это нельзя отменить. Активную подписку сначала отмените через «Управление подпиской».")) { Cloud.busy = false; return render(); }
-      await callFn("delete-account"); await Cloud.sb.auth.signOut(); Cloud.msg = "Аккаунт удалён"; go("calendar");
+      await callFn("delete-account"); await Cloud.sb.auth.signOut(); localStorage.removeItem(PXKEY); location.reload(); return;
     }
   } catch (e) { Cloud.err = tr(e.message || String(e)); }
   done();

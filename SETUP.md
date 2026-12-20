@@ -26,6 +26,13 @@ supabase functions deploy customer-portal
 supabase functions deploy delete-account
 supabase functions deploy stripe-webhook --no-verify-jwt
 ```
+**Premium-код.** Платные функции лежат не в этом репозитории, а в приватном `shift-tracker-premium`. Функция `premium-bundle`
+отдаёт их только пользователю с активной подпиской. Деплой — из папки приватного репозитория:
+```
+cd ~/Projects/shift-tracker-premium && sh scripts/build.sh && supabase link --project-ref <ref> && supabase functions deploy premium-bundle
+```
+Без этого шага (и без подписки) приложение работает как бесплатное: одна работа, календарь, учёт смен.
+
 Stripe → Developers → Webhooks → Add endpoint: `https://<ref>.supabase.co/functions/v1/stripe-webhook`,
 события: `checkout.session.completed`, `customer.subscription.created|updated|deleted`.
 Скопировать **Signing secret** и выполнить `supabase secrets set STRIPE_WEBHOOK_SECRET=whsec_...`.
