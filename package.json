@@ -1,0 +1,17 @@
+{
+  "name": "shift-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "sh scripts/build-www.sh",
+    "sync": "npm run build && npx cap sync",
+    "ios": "npm run sync && npx cap open ios",
+    "android": "npm run sync && npx cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.0",
+    "@capacitor/cli": "^6.1.0",
+    "@capacitor/core": "^6.1.0",
+    "@capacitor/ios": "^6.1.0"
+  }
+}

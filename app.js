@@ -44,7 +44,7 @@ function load() {
   try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) return migrate(d); } catch(e) {}
   return defaults();
 }
-const save = () => localStorage.setItem(KEY, JSON.stringify(db));
+const save = silent => { if (!silent) { db.updatedAt = Date.now(); Cloud.queuePush(); } localStorage.setItem(KEY, JSON.stringify(db)); };
 
 /* ---------- утилиты ---------- */
 const pad = n => String(n).padStart(2,"0");
@@ -81,18 +81,18 @@ async function ensureSab(year) {          // кэш времён шабата/п
     const j = await r.json();
     db.sab[c][year] = j.items.filter(i => i.category === "candles" || i.category === "havdalah")
       .map(i => ({t:i.category[0], d:i.date.slice(0,10), m:tmin(i.date.slice(11,16)), n:i.hebrew||""}));
-    save(); if (["calendar","shift","settings"].includes(S.tab)) render();
+    save(true); if (["calendar","shift","settings"].includes(S.tab)) render();
   } catch (e) { S.sabErr = true; }
   delete inflight[c+year];
 }
 function sabIntervals(key) {                 // [{s,e,src}] в абсолютных минутах
   const st = db.settings, dn = dayNum(key), y = +key.slice(0,4), out = [];
   const ev = [];
-  if (st.sabMode === "hebcal") for (const yy of [y-1, y, y+1]) for (const e of (db.sab[st.city]||{})[yy] || []) ev.push({t:e.t, a:dayNum(e.d)*1440 + e.m});
+  if (st.sabMode === "hebcal" && isPremium()) for (const yy of [y-1, y, y+1]) for (const e of (db.sab[st.city]||{})[yy] || []) ev.push({t:e.t, a:dayNum(e.d)*1440 + e.m});
   ev.sort((p,q) => p.a - q.a);
   let open = null;
   for (const e of ev) { if (e.t === "c") { if (open === null) open = e.a; } else if (open !== null) { out.push({s:open, e:e.a, src:"hebcal"}); open = null; } }
-  const hasHeb = (db.sab[st.city]||{})[y] && st.sabMode === "hebcal";
+  const hasHeb = (db.sab[st.city]||{})[y] && st.sabMode === "hebcal" && isPremium();
   if (!hasHeb) {                              // запасной вариант: фиксированное время
     out.length = 0;
     const fri0 = dn - ((new Date(dn*864e5).getUTCDay() + 2) % 7) - 7;   // пятница не позже чем за неделю до
@@ -291,6 +291,7 @@ function vShift() {
 }
 
 function sabCard(k, s, c) {
+  if (!isPremium()) return lockedCard("Проверка шабата");
   const iv = c.iv, st = db.settings;
   if (!iv) return `<div class="card sub">В этот день нет шабата/праздника — вся смена по обычным ставкам.</div>`;
   const src = iv.src === "hebcal" ? `Hebcal · ${CITIES[st.city]?.[0]||"город"}, зажигание свечей` : "фиксированное время из настроек";
@@ -383,6 +384,7 @@ function vRecon() {
 }
 
 function sabTable() {
+  if (!isPremium()) return "";
   const st = db.settings, ev = ((db.sab[st.city]||{})[now.getFullYear()] || []).concat((db.sab[st.city]||{})[now.getFullYear()+1] || []);
   const t = todayKey(), rows = []; let c = null;
   for (const e of ev) { if (e.t === "c") { if (!c) c = e; } else if (c) { if (e.d >= t) rows.push([c, e]); c = null; } }
@@ -398,6 +400,7 @@ function vSettings() {
     <input type="number" min="0" max="180" step="5" style="width:64px" data-tpl="${i}.brk" value="${t?t.brk:0}" ${t?"":"disabled"} title="перерыв, мин"></div>`; };
   return `
   <div class="head" style="justify-content:flex-start"><button class="circle" data-act="back">‹</button><h1 style="text-align:left;margin:0">Настройки</h1></div>
+  <div style="margin-top:12px">${vAccount()}</div>
   <div class="sub" style="margin-top:14px">Работы</div>
   <div class="jchips">${db.jobs.map(x => `<button class="jchip ${x.id===j.id?"on":""}" data-setjob="${x.id}"><i style="background:${x.color}"></i>${esc(x.name)}</button>`).join("")}<button class="jchip" data-act="addjob">+ Добавить</button></div>
   <div class="card"><label class="f" style="margin:0">Название<input data-jset="name" value="${esc(j.name)}" placeholder="например: Кафе"></label>
@@ -410,7 +413,8 @@ function vSettings() {
     ${db.jobs.length > 1 ? `<button class="link" style="color:#c00" data-act="deljob">Удалить эту работу вместе со сменами</button>` : ""}</div>
   <div class="card"><b>Плановые смены: ${esc(j.name)}</b><div class="sub">Используются для прогноза и пунктирных дней в календаре</div>${[0,1,2,3,4,5,6].map(tplRow).join("")}</div>
   <div class="card"><b>Шабат и праздники (для всех работ)</b>
-    <label class="f">Начало шабата и праздников<select data-set="sabMode"><option value="hebcal" ${st.sabMode==="hebcal"?"selected":""}>Авто (Hebcal — зажигание свечей)</option><option value="fixed" ${st.sabMode==="fixed"?"selected":""}>Фиксированное время</option></select></label>
+    ${isPremium() ? "" : `<div class="hint">🔒 Авто-время шабата (Hebcal) — в Premium. Сейчас используется фиксированное время.</div>`}
+    <label class="f" style="${isPremium() ? "" : "display:none"}">Начало шабата и праздников<select data-set="sabMode"><option value="hebcal" ${st.sabMode==="hebcal"?"selected":""}>Авто (Hebcal — зажигание свечей)</option><option value="fixed" ${st.sabMode==="fixed"?"selected":""}>Фиксированное время</option></select></label>
     <label class="f">Город (для времени свечей)<select data-set="city">${Object.entries(CITIES).map(([id,[n]])=>`<option value="${id}" ${st.city===id?"selected":""}>${n}</option>`).join("")}</select></label>
     <div class="row"><label class="f">Вход шабата (пт, фикс.)<input type="time" data-set="sabIn" value="${st.sabIn}"></label><label class="f">Выход шабата (сб, фикс.)<input type="time" data-set="sabOut" value="${st.sabOut}"></label></div></div>
   ${sabTable()}
@@ -420,22 +424,25 @@ function vSettings() {
     <button class="cta ghost" style="margin-top:10px;padding:14px;font-size:15px" data-act="import">Импорт из файла</button>
     <input type="file" id="imp" accept="application/json" hidden>
     <button class="cta ghost" style="margin-top:10px;padding:14px;font-size:15px;color:#c00" data-act="wipe">Удалить все данные</button></div>
-  <div class="hint">Данные хранятся только на этом устройстве (localStorage).</div>`;
+  <div class="hint">${Cloud.user ? "Данные синхронизируются с облаком." : "Данные хранятся только на этом устройстве (localStorage)."}</div>`;
 }
 
 /* ---------- рендер и события ---------- */
 function syncSab() { const y = S.tab === "shift" ? +S.date.slice(0,4) : S.y; [y, y + (S.m === 11 || S.tab === "shift" && S.date.slice(5,7) === "12" ? 1 : 0), y - (S.m === 0 ? 1 : 0)].forEach(ensureSab); }
 function render() {
-  if (db.settings.sabMode === "hebcal") syncSab();
-  const v = {calendar:vCalendar, shift:vShift, recon:vRecon, stats:vStats, settings:vSettings}[S.tab]();
+  if (db.settings.sabMode === "hebcal" && isPremium()) syncSab();
+  const gated = {stats:"Статистика", recon:"Сверка с תלוש"};
+  if (gated[S.tab] && !isPremium()) S.payWhy = gated[S.tab];
+  const v = (gated[S.tab] && !isPremium() ? vPaywall : {calendar:vCalendar, shift:vShift, recon:vRecon, stats:vStats, settings:vSettings, auth:vAuth, paywall:vPaywall}[S.tab])();
   $("#screen").innerHTML = v;
-  const tabOn = S.tab === "settings" ? "stats" : S.tab;
+  const tabOn = ["settings","auth","paywall"].includes(S.tab) ? "" : S.tab;
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tabOn));
 }
 
 document.addEventListener("click", e => {
   const t = e.target.closest("button,a"); if (!t) return;
   const D = t.dataset;
+  if (D.cact) return Cloud.act(D.cact);
   if (D.tab) return go(D.tab);
   if (D.nav) { S.m += +D.nav; if (S.m < 0) { S.m = 11; S.y--; } if (S.m > 11) { S.m = 0; S.y++; } return render(); }
   if (D.day) { S.date = D.day; return go("shift"); }
@@ -459,7 +466,7 @@ document.addEventListener("click", e => {
   const act = D.act; if (!act) return;
   if (act !== "settings" || t.tagName === "A") e.preventDefault?.();
   ({
-    addjob: () => { const n = db.jobs.length + 1, j = newJob(n); db.jobs.push(j); S.setJob = j.id; save(); render(); window.scrollTo(0,0); },
+    addjob: () => { if (!isPremium()) { S.payWhy = "Несколько работ"; S.tab = "paywall"; return render(); } const n = db.jobs.length + 1, j = newJob(n); db.jobs.push(j); S.setJob = j.id; save(); render(); window.scrollTo(0,0); },
     deljob: () => { const j = setJob(); if (confirm(`Удалить «${j.name}» и все её смены?`)) { db.jobs = db.jobs.filter(x => x.id !== j.id); S.setJob = null; if (S.job === j.id) S.job = "all"; S.sjob = null; S.rjob = null; save(); render(); } },
     add: () => { S.date = (S.y === now.getFullYear() && S.m === now.getMonth()) ? todayKey() : `${S.y}-${pad(S.m+1)}-01`; go("shift"); },
     back: () => go("calendar"),
@@ -517,7 +524,7 @@ function mail() {
 
 function loadDemo() {
   const t0 = new Date(); t0.setHours(0,0,0,0);
-  if (db.jobs.length < 2) {              // второй пример-работа, чтобы показать несколько ставок
+  if (db.jobs.length < 2 && isPremium()) {              // второй пример-работа, чтобы показать несколько ставок
     const t = {}; t[0] = {start:"18:00", end:"22:00", brk:0}; t[2] = {start:"18:00", end:"22:00", brk:0};
     db.jobs.push(newJob(2, {name:"Подработка", rate:60, tpl:t}));
   }
@@ -532,4 +539,5 @@ function loadDemo() {
 
 document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => go(b.dataset.tab)));
 render();
+Cloud.init();
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(()=>{});
