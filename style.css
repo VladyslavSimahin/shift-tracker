@@ -69,3 +69,5 @@ label.f input,label.f select{display:block;width:100%;margin-top:4px;padding:12p
 #install .ibody{flex:1;font-size:13px;line-height:1.35}#install b{display:block;font-size:15px;margin-bottom:2px}
 .ibtn{background:var(--or);color:#fff;border:0;border-radius:18px;padding:10px 14px;font:700 14px inherit;font-family:inherit}
 .ix{background:none;border:0;color:#bbb;font-size:26px;line-height:1;padding:0 4px}.ish{display:inline-block;border:1px solid #888;border-radius:5px;padding:0 5px}
+#tabs button{position:relative}#tabs .pip{display:none;position:absolute;top:0;right:calc(50% - 20px);width:10px;height:10px;border-radius:50%;background:#1f9d55;border:2px solid #fff}
+#tabs button.logged .pip{display:block}#tabs button.prem{color:var(--or)}#tabs button.prem .pip{background:var(--or)}

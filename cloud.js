@@ -120,9 +120,9 @@ Cloud.act = async (a) => {
         const {data, error} = await Cloud.sb.auth.signUp({email, password:pass, options:{emailRedirectTo:location.origin + location.pathname}});
         if (error) throw error;
         if (!data.session) Cloud.msg = "Мы отправили письмо — подтвердите почту и затем войдите.";
-        else go("calendar");
+        else go("account");
       } else {
-        const {error} = await Cloud.sb.auth.signInWithPassword({email, password:pass}); if (error) throw error; go("calendar");
+        const {error} = await Cloud.sb.auth.signInWithPassword({email, password:pass}); if (error) throw error; go("account");
       }
     } else if (k === "forgot") {
       if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error("Введите почту, на которую придёт письмо");

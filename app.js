@@ -315,6 +315,11 @@ function settingsJobDel() { return ""; }
 function sabSettings() { return `<div class="card"><b>Шабат и праздники</b>
     <div class="hint">🔒 Авто-время шабата (Hebcal) и проверка — в Premium. Сейчас используется фиксированное время.</div>
     <div class="row"><label class="f">Вход шабата (пт)<input type="time" data-set="sabIn" value="${db.settings.sabIn}"></label><label class="f">Выход шабата (сб)<input type="time" data-set="sabOut" value="${db.settings.sabOut}"></label></div></div>`; }
+function vProfile() {
+  if (!Cloud.on) return `<h1>Аккаунт</h1><div class="card"><b>Вход пока недоступен</b><div class="sub" style="margin-top:6px">Облачные аккаунты и подписка ещё не подключены. Данные хранятся на этом устройстве.</div></div>`;
+  if (!Cloud.user) return vAuth();
+  return `<h1>Профиль</h1>${vAccount()}${isPremium() ? "" : `<div class="card"><b>Что даёт Premium</b>${BENEFITS.map(x => `<div class="line"><i class="d" style="background:var(--or)"></i><span class="n">${x}</span></div>`).join("")}</div>`}`;
+}
 function setJob() { if (!S.setJob || !db.jobs.some(j => j.id === S.setJob)) S.setJob = db.jobs[0].id; return J(S.setJob); }
 function vSettings() {
   const st = db.settings, j = setJob();
@@ -351,9 +356,12 @@ function vSettings() {
 function syncSab() {}
 function render() {
   syncSab();
-  const v = {calendar:vCalendar, shift:vShift, recon:vRecon, stats:vStats, settings:vSettings, auth:vAuth, paywall:vPaywall}[S.tab]();
+  const v = {account:vProfile, calendar:vCalendar, shift:vShift, recon:vRecon, stats:vStats, settings:vSettings, auth:vAuth, paywall:vPaywall}[S.tab]();
   $("#screen").innerHTML = v;
-  const tabOn = ["settings","auth","paywall"].includes(S.tab) ? "" : S.tab;
+  const tabOn = S.tab === "auth" ? "account" : ["settings","paywall"].includes(S.tab) ? "" : S.tab;
+  const ab = document.getElementById("tab-account"), lg = !!Cloud.user, pr = lg && isPremium();
+  ab.classList.toggle("logged", lg); ab.classList.toggle("prem", pr);
+  document.getElementById("tab-account-l").textContent = pr ? "Premium" : lg ? "Профиль" : "Вход";
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tabOn));
 }
 
