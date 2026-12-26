@@ -11,6 +11,8 @@
 5. Authentication → Sign In / Providers: **Phone выключен** (вход только по почте). Authentication → Policies (Password): минимум 8 символов, включить **Leaked password protection**, **Secure email change**.
 6. Authentication → Rate Limits: оставить значения по умолчанию или ужесточить (вход, регистрация, письма).
 
+**Кто подписан:** Supabase → SQL Editor → `select * from v_subscribers;` (почта, статус, дата окончания) и `select * from v_stats;` (всего / premium / отменяют). Через API эти виды недоступны.
+
 ## 2. Stripe (подписка на сайте)
 1. Stripe Dashboard → Product catalog → создать продукт «Premium» с ценой Recurring / Monthly. Скопировать **Price ID** (`price_...`).
 2. Settings → Billing → **Customer portal**: включить (отмена подписки, смена карты).
