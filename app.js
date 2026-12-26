@@ -450,4 +450,4 @@ document.addEventListener("click", e => { const t = e.target.closest("[data-inst
   else if (deferredInstall) { deferredInstall.prompt(); deferredInstall.userChoice.finally(() => { deferredInstall = null; hideInstall(); }); } });
 if (isIOS()) setTimeout(() => showInstall(), 2500);
 else setTimeout(() => { if (!deferredInstall && /android/i.test(navigator.userAgent)) showInstall(); }, 4000);
-if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !Cloud.native) navigator.serviceWorker.register("sw.js").catch(()=>{});
+if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !Cloud.native) navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(r => { r.update(); let reloaded = false; navigator.serviceWorker.addEventListener("controllerchange", () => { if (reloaded || !localStorage.getItem("shifts.swseen")) { localStorage.setItem("shifts.swseen","1"); return; } reloaded = true; location.reload(); }); }).catch(()=>{});
