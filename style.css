@@ -65,3 +65,7 @@ label.f input,label.f select{display:block;width:100%;margin-top:4px;padding:12p
 .alert{margin-top:12px;padding:11px 14px;border-radius:12px;font-size:14px}.alert.err{background:#ffe3e0;color:#9a1b0f}.alert.ok{background:#dff3e4;color:#17612a}
 .badgep{font-size:12px;font-weight:700;padding:4px 10px;border-radius:12px;background:#ddd;color:#444}.badgep.on{background:var(--or);color:#fff}
 .cta[disabled]{opacity:.6}
+#install{position:fixed;left:12px;right:12px;bottom:calc(80px + env(safe-area-inset-bottom));max-width:456px;margin:0 auto;background:var(--ink);color:#fff;border-radius:20px;padding:14px 14px 14px 18px;display:flex;align-items:center;gap:10px;z-index:50;box-shadow:0 8px 24px #0004}
+#install .ibody{flex:1;font-size:13px;line-height:1.35}#install b{display:block;font-size:15px;margin-bottom:2px}
+.ibtn{background:var(--or);color:#fff;border:0;border-radius:18px;padding:10px 14px;font:700 14px inherit;font-family:inherit}
+.ix{background:none;border:0;color:#bbb;font-size:26px;line-height:1;padding:0 4px}.ish{display:inline-block;border:1px solid #888;border-radius:5px;padding:0 5px}

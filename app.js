@@ -343,6 +343,7 @@ function vSettings() {
     <button class="link" data-act="csvtpl">Скачать шаблон CSV</button>
     <input type="file" id="imp" accept=".json,.csv,application/json,text/csv" hidden>
     <button class="cta ghost" style="margin-top:10px;padding:14px;font-size:15px;color:#c00" data-act="wipe">Удалить все данные</button></div>
+  ${standalone() ? "" : `<button class="cta ghost" style="margin-top:12px;padding:14px;font-size:15px" data-inst-open="1">Как добавить на главный экран</button>`}
   <div class="hint">${Cloud.user ? "Данные синхронизируются с облаком." : "Данные хранятся только на этом устройстве (localStorage)."}</div>`;
 }
 
@@ -359,6 +360,7 @@ function render() {
 document.addEventListener("click", e => {
   const t = e.target.closest("button,a"); if (!t) return;
   const D = t.dataset;
+  if (D.instOpen) { localStorage.removeItem("shifts.inst"); return showInstall(true); }
   if (D.cact) return Cloud.act(D.cact);
   if (D.tab) return go(D.tab);
   if (D.nav) { S.m += +D.nav; if (S.m < 0) { S.m = 11; S.y--; } if (S.m > 11) { S.m = 0; S.y++; } return render(); }
@@ -420,4 +422,24 @@ function loadDemo() {
 document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => go(b.dataset.tab)));
 render();
 Cloud.init();
+/* ---------- установка на главный экран ---------- */
+const standalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true || (window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+let deferredInstall = null;
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); deferredInstall = e; showInstall(); });
+window.addEventListener("appinstalled", () => { deferredInstall = null; hideInstall(); localStorage.setItem("shifts.inst", "done"); });
+function hideInstall() { const b = document.getElementById("install"); if (b) b.remove(); }
+function showInstall(force) {
+  if (standalone() || document.getElementById("install")) return;
+  const dis = +localStorage.getItem("shifts.inst") || 0; if (!force && (dis === "done" || (dis && Date.now() - dis < 14*864e5))) return;
+  if (localStorage.getItem("shifts.inst") === "done") return;
+  const ios = isIOS(), b = document.createElement("div"); b.id = "install";
+  b.innerHTML = `<div class="ibody"><b>Установить приложение</b><div>${ios ? "Нажмите <span class='ish'>⬆︎</span> «Поделиться» внизу Safari, затем «На экран Домой»." : deferredInstall ? "Добавьте «Учёт смен» на главный экран — работает как обычное приложение и без интернета." : "В меню браузера ⋮ выберите «Установить приложение» или «Добавить на главный экран»."}</div></div>${deferredInstall ? `<button class="ibtn" data-inst="go">Установить</button>` : ""}<button class="ix" data-inst="x" aria-label="Закрыть">×</button>`;
+  document.body.appendChild(b);
+}
+document.addEventListener("click", e => { const t = e.target.closest("[data-inst]"); if (!t) return;
+  if (t.dataset.inst === "x") { localStorage.setItem("shifts.inst", String(Date.now())); hideInstall(); }
+  else if (deferredInstall) { deferredInstall.prompt(); deferredInstall.userChoice.finally(() => { deferredInstall = null; hideInstall(); }); } });
+if (isIOS()) setTimeout(() => showInstall(), 2500);
+else setTimeout(() => { if (!deferredInstall && /android/i.test(navigator.userAgent)) showInstall(); }, 4000);
 if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !Cloud.native) navigator.serviceWorker.register("sw.js").catch(()=>{});
