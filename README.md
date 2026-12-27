@@ -6,6 +6,7 @@
 | Файл | Назначение |
 |---|---|
 | `index.html`, `app.js`, `cloud.js`, `style.css`, `tokens.css` | приложение (телефон: нижняя панель, ПК: боковое меню и два столбца; светлая и тёмная тема) |
+| `i18n.js`, `i18n-data.js`, `boot.js` | 5 языков (ru, en, uk, he, ar, с зеркальной раскладкой для иврита и арабского), тема светлая/тёмная/авто |
 | `welcome.html`, `privacy.html`, `terms.html` | лендинг и юридические страницы (черновики — проверьте у юриста) |
 | `admin.html`, `admin.js`, `admin.css` | админка владельца (доступ только администраторам из таблицы `admins`) |
 | `supabase/` | SQL (`schema.sql`, `admin.sql`), Edge Functions, тест SQL на Postgres |

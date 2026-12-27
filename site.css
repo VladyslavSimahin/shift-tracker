@@ -33,3 +33,8 @@ details p{margin:0 0 16px;color:var(--ink-2);line-height:1.6}
 a.or{color:var(--brand-ink)}
 @media (min-width:760px){.stop nav{display:flex}.feats{grid-template-columns:repeat(2,1fr)}.steps{grid-template-columns:repeat(4,1fr)}.steps li{grid-template-columns:1fr;gap:10px}.steps li::before{grid-row:auto}.steps b{margin-top:0}.plans{grid-template-columns:1fr 1fr}.hero{padding:72px 0 80px}}
 @media (min-width:1000px){.hgrid{grid-template-columns:1.1fr 1fr;align-items:center;gap:64px}.feats{grid-template-columns:repeat(3,1fr)}.hvis{justify-self:end}}
+.lsel{margin-inline-start:auto;border:1px solid var(--line-2);background:var(--surface);color:var(--ink);border-radius:999px;padding:9px 12px;font:600 14px var(--font)}
+.stop .wrap{gap:10px}.stop nav{margin-inline-start:12px;margin-left:0}.stop .btn.sm{margin-left:0;padding:10px 16px}.btn.sm.ghost{box-shadow:inset 0 0 0 1px var(--line-2)}
+@media (max-width:759px){.stop .btn.sm.ghost{display:none}.sbrand{font-size:16px}}
+[dir=rtl] .plan li{padding-left:0;padding-inline-start:26px}[dir=rtl] .plan li::before{left:auto;inset-inline-start:2px}
+[dir=rtl] details summary::after{margin-inline-start:auto}

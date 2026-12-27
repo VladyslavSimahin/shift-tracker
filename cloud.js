@@ -5,6 +5,7 @@ const Cloud = {on: !!(CFG.supabaseUrl && CFG.supabaseAnonKey), sb:null, user:nul
   mode:"login", f:{email:"", pass:""}, msg:"", err:"", busy:false, recovery:false, dirty:false,
   native: !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())};
 try { Cloud.sub = JSON.parse(localStorage.getItem("shifts.sub")); } catch {}
+const gated = () => Cloud.on && !Cloud.user && !localStorage.getItem("shifts.guest") && !localStorage.getItem("shifts.hasAcct");
 const getLS = () => +localStorage.getItem("shifts.sync") || 0;
 const setLS = t => localStorage.setItem("shifts.sync", String(t));
 
@@ -37,14 +38,17 @@ Cloud.bootPx = async () => {                 // офлайн-запуск из �
   localStorage.removeItem(PXKEY);
 };
 Cloud.syncPx = async () => {
-  const s = Cloud.sub, on = !!s && ["active","trialing"].includes(s.status) && new Date(s.current_period_end) > Date.now() - 2*864e5;
+  const s = Cloud.sub, subOn = !!s && ["active","trialing"].includes(s.status) && new Date(s.current_period_end) > Date.now() - 2*864e5;
+  const on = subOn || Cloud.isAdmin === true;        // администратор: Premium всегда
   if (Cloud.pxUid && Cloud.user && Cloud.pxUid !== Cloud.user.id) { localStorage.removeItem(PXKEY); return location.reload(); }
   if (!on) { const had = Cloud.px; localStorage.removeItem(PXKEY); if (had) location.reload(); return; }
   try {
-    const j = await callFn("premium-bundle");
-    localStorage.setItem(PXKEY, JSON.stringify({code:j.code, exp:new Date(s.current_period_end).getTime() + 2*864e5, uid:Cloud.user.id}));
-    if (!Cloud.px) { await runPx(j.code); render(); }
-  } catch (e) { Cloud.err = "Не удалось загрузить Premium: " + (e.message || e); }
+    const {data, error} = await Cloud.sb.rpc("get_premium_code");      // сервер проверяет подписку/админа и отдаёт код
+    if (error || typeof data !== "string" || data.length < 1000) throw new Error(error ? error.message : "код ещё не загружен в базу");
+    const exp = Cloud.isAdmin ? Date.now() + 14*864e5 : new Date(s.current_period_end).getTime() + 2*864e5;
+    localStorage.setItem(PXKEY, JSON.stringify({code:data, exp, uid:Cloud.user.id}));
+    if (!Cloud.px) { await runPx(data); render(); }
+  } catch (e) { Cloud.err = "Не удалось загрузить Premium: " + (e.message || e); console.warn(e); }
 };
 Cloud.init = async () => {
   if (!Cloud.on) { if (CFG.devPremium) { try { await loadScript("premium.js"); } catch {} } return; }   // devPremium — только для локальной разработки
@@ -53,11 +57,13 @@ Cloud.init = async () => {
   catch { Cloud.err = "Нет связи с сервером — работаем офлайн"; return; }
   Cloud.sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:true}});
   Cloud.sb.auth.onAuthStateChange((ev, session) => {
-    Cloud.user = session ? session.user : null;
+    Cloud.user = session ? session.user : null; if (session) localStorage.setItem("shifts.hasAcct", "1");
     if (ev === "PASSWORD_RECOVERY") { Cloud.recovery = true; S.tab = "auth"; }
     setTimeout(async () => { if (Cloud.user) await Cloud.afterLogin(); else { Cloud.sub = null; localStorage.removeItem("shifts.sub"); } Cloud.ready = true; render(); }, 0);
   });
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && Cloud.user) Cloud.pull(); });
+  let lastSync = 0;
+  document.addEventListener("visibilitychange", async () => { if (document.hidden || !Cloud.user) return; Cloud.pull();
+    if (Date.now() - lastSync > 10*60*1000) { lastSync = Date.now(); if (await Cloud.fetchSub()) { await Cloud.syncPx(); render(); } } });
   const q = new URLSearchParams(location.search);
   if (q.get("checkout") === "success") {
     history.replaceState({}, "", location.pathname); Cloud.msg = "Оплата прошла — активируем Premium…";
@@ -108,7 +114,7 @@ Cloud.act = async (a) => {
   const done = () => { Cloud.busy = false; render(); };
   if (k === "authgo") { Cloud.err = ""; Cloud.msg = ""; S.tab = "auth"; return render(); }
   if (k === "mode") { Cloud.mode = v; Cloud.err = Cloud.msg = ""; return render(); }
-  if (k === "skip") { Cloud.recovery = false; return go("calendar"); }
+  if (k === "skip") { Cloud.recovery = false; localStorage.setItem("shifts.guest", "1"); return go("now"); }
   if (k === "paywall") { S.payWhy = v || ""; S.tab = "paywall"; return render(); }
   if (!Cloud.sb) { Cloud.err = "Сервер недоступен"; return render(); }
   Cloud.busy = true; Cloud.err = Cloud.msg = ""; render();
@@ -121,9 +127,9 @@ Cloud.act = async (a) => {
         const {data, error} = await Cloud.sb.auth.signUp({email, password:pass, options:{emailRedirectTo:location.origin + location.pathname}});
         if (error) throw error;
         if (!data.session) Cloud.msg = "Мы отправили письмо — подтвердите почту и затем войдите.";
-        else go("account");
+        else go("now");
       } else {
-        const {error} = await Cloud.sb.auth.signInWithPassword({email, password:pass}); if (error) throw error; go("account");
+        const {error} = await Cloud.sb.auth.signInWithPassword({email, password:pass}); if (error) throw error; go("now");
       }
     } else if (k === "forgot") {
       if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error("Введите почту, на которую придёт письмо");
@@ -133,7 +139,7 @@ Cloud.act = async (a) => {
       const {error} = await Cloud.sb.auth.updateUser({password:pass}); if (error) throw error; Cloud.recovery = false; Cloud.f.pass = ""; Cloud.msg = "Пароль сохранён"; go("account");
     } else if (k === "logout") {
       if (!confirm("Выйти? Данные сохранены в облаке и вернутся при входе.")) { Cloud.busy = false; return render(); }
-      await Cloud.flush(); await Cloud.sb.auth.signOut(); db = defaults(); localStorage.setItem(KEY, JSON.stringify(db)); setLS(0); S.job = "all"; S.sjob = S.rjob = S.setJob = null; Cloud.f.pass = ""; localStorage.removeItem(PXKEY); location.reload(); return;
+      await Cloud.flush(); await Cloud.sb.auth.signOut(); db = defaults(); localStorage.setItem(KEY, JSON.stringify(db)); setLS(0); S.job = "all"; S.sjob = S.rjob = S.setJob = null; Cloud.f.pass = ""; localStorage.removeItem(PXKEY); localStorage.removeItem("shifts.hasAcct"); localStorage.removeItem("shifts.guest"); localStorage.removeItem("shifts.active"); location.reload(); return;
     } else if (k === "pwd") {
       const np = Cloud.f.newpass || "";
       if (np.length < 8 || np.length > 72) throw new Error("Пароль — от 8 до 72 символов");
@@ -163,9 +169,11 @@ document.addEventListener("input", e => { const f = e.target.dataset && e.target
 const msgBox = () => (Cloud.err ? `<div class="alert err">${esc(Cloud.err)}</div>` : "") + (Cloud.msg ? `<div class="alert ok">${esc(Cloud.msg)}</div>` : "");
 function vAuth() {
   const C = Cloud, b = C.busy ? "disabled" : "";
-  const head = `<div class="head" style="justify-content:flex-start"><button class="circle" data-cact="skip" aria-label="Назад">${IC.l}</button><h1 style="text-align:left;margin:0">${C.recovery ? "Новый пароль" : C.mode === "login" ? "Вход" : "Регистрация"}</h1></div>`;
+  const head = `<div class="head" style="justify-content:flex-start"><button class="circle" data-cact="skip" aria-label="Назад">${IC.l}</button><h1 style="text-align:start;margin:0">${C.recovery ? "Новый пароль" : C.mode === "login" ? "Вход" : "Регистрация"}</h1></div>`;
   if (C.recovery) return `<div class="pg narrow">${head}<div class="card"><label class="f" style="margin:0">Новый пароль<input type="password" autocomplete="new-password" maxlength="72" data-f="pass" value="${esc(C.f.pass)}"></label>${msgBox()}<button class="cta" ${b} data-cact="setpass">Сохранить пароль</button></div></div>`;
-  return `<div class="pg narrow">${head}
+  const g = gated();
+  const hero = g ? `<div class="gatehead"><div class="gtools">${toolChips()}</div><svg class="glogo" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#17171a"/><circle cx="256" cy="256" r="140" fill="none" stroke="#ff5a00" stroke-width="40"/><path d="M256 168v92l56 36" fill="none" stroke="#fff" stroke-width="34" stroke-linecap="round"/></svg><h1>Учёт смен</h1><p>Записывайте смены в одно касание и проверяйте расчётный листок.</p></div>` : head;
+  return `<div class="pg narrow ${g ? "gatepg" : ""}">${hero}
   <div class="seg">${[["login","Вход"],["signup","Регистрация"]].map(([k, l]) => `<button class="${C.mode === k ? "on" : ""}" data-cact="mode:${k}">${l}</button>`).join("")}</div>
   <div class="card">
     <label class="f" style="margin:0">Почта<input type="email" autocomplete="email" maxlength="120" data-f="email" value="${esc(C.f.email)}" placeholder="name@example.com"></label>
@@ -174,14 +182,14 @@ function vAuth() {
     <button class="cta" ${b} data-cact="submit">${C.busy ? "Подождите…" : C.mode === "login" ? "Войти" : "Создать аккаунт"}</button>
     ${C.mode === "login" ? `<button class="link" data-cact="forgot">Забыли пароль?</button>` : ""}
   </div>
-  <button class="link" data-cact="skip" style="display:block;margin:6px auto">Продолжить без аккаунта</button>
-  <div class="hint">Аккаунт нужен, чтобы данные были на всех устройствах и чтобы оформить Premium. Без аккаунта данные хранятся только на этом устройстве.</div></div>`;
+  <button class="link" data-cact="skip" style="display:block;margin:6px auto">${g ? "Пока без аккаунта" : "Продолжить без аккаунта"}</button>
+  <div class="hint">Аккаунт сохраняет данные при смене телефона, синхронизирует устройства и открывает Premium. Без аккаунта данные хранятся только на этом телефоне.</div></div>`;
 }
 function vPaywall() {
   const why = S.payWhy;
   const act = Cloud.native ? `<div class="hint">Подписка в приложении подключается через App Store / Google Play. Пока оформите её на сайте и войдите тем же аккаунтом.</div>`
     : `<button class="cta" data-cact="subscribe">Оформить Premium — ${esc(CFG.price)}</button>`;
-  return `<div class="pg narrow"><div class="head" style="justify-content:flex-start"><button class="circle" data-cact="skip" aria-label="Назад">${IC.l}</button><h1 style="text-align:left;margin:0">Premium</h1></div>
+  return `<div class="pg narrow"><div class="head" style="justify-content:flex-start"><button class="circle" data-cact="skip" aria-label="Назад">${IC.l}</button><h1 style="text-align:start;margin:0">Premium</h1></div>
   ${why ? `<div class="sub">«${esc(why)}» доступно в Premium</div>` : ""}
   <div class="dark"><small>Подписка</small><div class="big orb" style="font-size:38px">${esc(CFG.price)}</div><div class="tear"></div><small>Отмена в любой момент в один клик</small></div>
   <div class="card">${BENEFITS.map(x => `<div class="line"><i class="d" style="background:var(--brand)"></i><span class="n">${x}</span></div>`).join("")}

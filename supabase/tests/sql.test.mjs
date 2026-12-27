@@ -76,6 +76,16 @@ const st = (await db.query("select status, admin_note from support_tickets where
 const vs = (await db.query("select * from public.v_subscribers")).rows; if (vs.length !== 4) { fail++; console.log("FAIL v_subscribers", vs.length); } else ok++;
 await db.exec("reset role"); { const x = (await db.query(`select status, source from subscriptions where user_id='${U1}'`)).rows[0]; if (x.status !== "active" || x.source !== "stripe") { fail++; console.log("FAIL user changed own subscription!", JSON.stringify(x)); } else ok++; }
 await as(U1); await run("v_subscribers denied for users", "select * from public.v_subscribers", /permission denied/);
+
+// --- код Premium из базы ---
+await reset(); await db.exec("insert into public.premium_code(id, code) values (1, 'console.log(1)') on conflict (id) do update set code = excluded.code");
+await as(A); { const r = await run("admin gets code", "select public.get_premium_code() as c"); if (!r || !/licensed:00000000-0000-0000-0000-0000000000aa/.test(r[0].c) || !/console/.test(r[0].c)) { fail++; console.log("FAIL admin code"); } else ok++; }
+await as(U1); { const r = await run("paying user gets code", "select public.get_premium_code() as c"); if (!r || !/licensed/.test(r[0].c)) { fail++; console.log("FAIL user code"); } else ok++; }
+await as(U3); await run("free user denied code", "select public.get_premium_code()", /PREMIUM_REQUIRED/);
+await as(U3); await run("premium_code table not readable", "select * from public.premium_code", /permission denied/);
+await db.exec("reset role; set request.uid='';"); await db.exec("set role anon"); await run("anon denied code", "select public.get_premium_code()", /permission denied/); await db.exec("reset role");
+await as(A); await run("admin can save 2 jobs (free limit lifted)", `insert into public.user_data(user_id,data) values ('${A}','{"jobs":[{},{}]}')`);
+await reset();
 console.log(`\nпроверок пройдено: ${ok}, провалено: ${fail}`);
 process.exit(fail ? 1 : 0);
 

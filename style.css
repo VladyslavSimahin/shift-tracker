@@ -137,7 +137,7 @@ label.f input:focus,label.f select:focus,.card input:focus{outline:0;border-colo
   #tabs button:hover{background:var(--inset);color:var(--ink)}#tabs button.on{background:var(--brand-soft);color:var(--brand-ink)}
   #tabs #tab-account{margin-top:auto;border-top:1px solid var(--line);border-radius:0 0 12px 12px;padding-top:16px}
   #tabs .pip{top:12px;left:30px;right:auto}
-  .fab{right:44px;bottom:40px;width:auto;height:52px;border-radius:999px;padding:0 22px 0 18px;gap:8px;grid-auto-flow:column}.fab::after{content:"Добавить смену";font-weight:800;font-size:15px}
+  .fab{right:44px;bottom:40px;width:auto;height:52px;border-radius:999px;padding:0 22px 0 18px;gap:8px;grid-auto-flow:column}.fab::after{content:attr(aria-label);font-weight:800;font-size:15px}
   #install{left:auto;right:24px;bottom:24px;max-width:400px}#toast{bottom:32px}
   .modal{place-items:center}.modal .sheet{border-radius:var(--r-l);max-width:520px}
   .jchips{margin:12px 0 0;padding:0;flex-wrap:wrap;overflow:visible}
@@ -160,3 +160,101 @@ label.f input:focus,label.f select:focus,.card input:focus{outline:0;border-colo
   .shift,.stp,.rcp{row-gap:16px}.legend{padding-right:0}
 }
 @media (min-width:1500px){#screen{max-width:1320px}.cal{grid-template-columns:minmax(0,1fr) 380px}}
+
+/* ================== v3: «вау»-слой ================== */
+body{background:var(--bg);background-image:radial-gradient(60% 40% at 90% -5%,rgba(255,90,0,.10),transparent 70%),radial-gradient(50% 35% at -10% 8%,rgba(255,170,90,.08),transparent 70%);background-attachment:fixed}
+.dark{background:var(--glow),var(--hero)}
+.dark .big{background:linear-gradient(180deg,#fff,#ffd9c4);-webkit-background-clip:text;background-clip:text;color:transparent}
+/* плавающая нижняя панель на телефоне */
+@media (max-width:1023px){
+  #tabs{left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));border-radius:28px;border:1px solid var(--line);box-shadow:0 14px 36px -10px rgba(0,0,0,.28);padding:6px}
+  #tabs button.on{background:var(--brand-soft);color:var(--brand-ink)}
+  #screen{padding-bottom:calc(120px + env(safe-area-inset-bottom))}
+  .fab{bottom:calc(98px + env(safe-area-inset-bottom))}#install{bottom:calc(96px + env(safe-area-inset-bottom))}#toast{bottom:calc(104px + env(safe-area-inset-bottom))}
+}
+/* экран «Сейчас» */
+.now{display:flex;flex-direction:column;align-items:stretch}.now>*+*{margin-top:0}
+.nhead{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.nhead h1{margin:2px 0 0;font-size:34px}
+.tchips{display:flex;gap:8px;flex:none}.tchip{min-width:44px;height:44px;padding:0 12px;border-radius:999px;border:0;background:var(--surface);box-shadow:var(--ring);font-weight:800;font-size:14px;letter-spacing:.02em;transition:transform .16s var(--ease)}.tchip:active{transform:scale(.94)}
+.ringwrap{position:relative;width:min(300px,78vw);aspect-ratio:1;margin:18px auto 6px;display:grid;place-items:center}
+.ringwrap .ring{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.clock{position:relative;width:70%;aspect-ratio:1;border-radius:50%;border:0;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+  background:radial-gradient(circle at 30% 22%,#ffb27d 0,#ff6a1a 38%,#e04800 100%);box-shadow:0 26px 50px -16px rgba(255,90,0,.7),inset 0 2px 0 rgba(255,255,255,.35),inset 0 -10px 22px rgba(120,30,0,.25);transition:transform .18s var(--ease),box-shadow .18s}
+.clock:active{transform:scale(.96)}.clock svg{width:44px;height:44px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.clock .cl{font-size:28px;font-weight:800;letter-spacing:-.02em}.clock .ct{font-size:46px;font-weight:800;letter-spacing:-.04em;font-variant-numeric:tabular-nums;line-height:1}
+.clock.on{background:radial-gradient(circle at 30% 22%,#4a4a52 0,#26262b 45%,#0f0f12 100%);box-shadow:0 26px 50px -16px rgba(0,0,0,.6),inset 0 2px 0 rgba(255,255,255,.14)}.clock.on .cl{font-size:20px;opacity:.9}
+.ringwrap.live::after{content:"";position:absolute;inset:-6px;border-radius:50%;box-shadow:0 0 0 1px rgba(255,90,0,.25),0 0 40px rgba(255,90,0,.22);pointer-events:none}
+.rlegend{display:flex;justify-content:center;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;color:var(--ink-3);font-weight:600;margin:10px 0 18px}.rlegend span{display:flex;align-items:center;gap:6px}.rlegend i{width:10px;height:10px;border-radius:3px}
+.nstats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.nstats .stat{padding:12px}.nstats .stat b{font-size:20px}
+.lastc{padding:18px}.lastn{font-size:34px;font-weight:800;letter-spacing:-.03em;margin:6px 0}.lastn small{font-size:14px;color:var(--ink-3);margin-inline-start:10px;font-weight:700}
+.nlinks{display:flex;justify-content:center;gap:22px;flex-wrap:wrap;margin-top:6px}
+.now .card,.now .nstats{margin-top:6px}
+/* язык и ворота входа */
+.langs{display:grid;gap:8px;margin-top:16px}.lang{display:flex;justify-content:space-between;align-items:center;padding:16px 18px;border-radius:var(--r-m);border:1px solid var(--line-2);background:transparent;font-size:18px}.lang span{color:var(--ink-3);font-size:13px;font-weight:700}.lang.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}.lang.on span{color:inherit;opacity:.7}
+body.gate #tabs,body.gate .fab{display:none}body.gate{padding-inline-start:0}
+.gatepg{padding-top:2vh}.gatehead{text-align:center;position:relative;padding:34px 0 8px}.gatehead h1{font-size:36px;margin:14px 0 6px}.gatehead p{margin:0 auto;color:var(--ink-2);max-width:320px;line-height:1.45}
+.glogo{width:84px;height:84px;border-radius:24px;box-shadow:0 18px 40px -14px rgba(255,90,0,.6)}
+.gtools{position:absolute;top:0;inset-inline-end:0}
+/* появление экрана (один раз при переходе, не при каждом нажатии) */
+@keyframes pop{from{opacity:0;transform:translateY(10px) scale(.97)}}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}}
+.enter .dark,.enter .stats3,.enter .clock,.enter .card{animation:rise .5s var(--ease) both}
+.enter .grid .day{animation:pop .42s var(--ease) both}
+.enter .grid .day:nth-child(1){animation-delay:69ms}
+.enter .grid .day:nth-child(2){animation-delay:78ms}
+.enter .grid .day:nth-child(3){animation-delay:87ms}
+.enter .grid .day:nth-child(4){animation-delay:96ms}
+.enter .grid .day:nth-child(5){animation-delay:105ms}
+.enter .grid .day:nth-child(6){animation-delay:114ms}
+.enter .grid .day:nth-child(7){animation-delay:123ms}
+.enter .grid .day:nth-child(8){animation-delay:132ms}
+.enter .grid .day:nth-child(9){animation-delay:141ms}
+.enter .grid .day:nth-child(10){animation-delay:150ms}
+.enter .grid .day:nth-child(11){animation-delay:159ms}
+.enter .grid .day:nth-child(12){animation-delay:168ms}
+.enter .grid .day:nth-child(13){animation-delay:177ms}
+.enter .grid .day:nth-child(14){animation-delay:186ms}
+.enter .grid .day:nth-child(15){animation-delay:195ms}
+.enter .grid .day:nth-child(16){animation-delay:204ms}
+.enter .grid .day:nth-child(17){animation-delay:213ms}
+.enter .grid .day:nth-child(18){animation-delay:222ms}
+.enter .grid .day:nth-child(19){animation-delay:231ms}
+.enter .grid .day:nth-child(20){animation-delay:240ms}
+.enter .grid .day:nth-child(21){animation-delay:249ms}
+.enter .grid .day:nth-child(22){animation-delay:258ms}
+.enter .grid .day:nth-child(23){animation-delay:267ms}
+.enter .grid .day:nth-child(24){animation-delay:276ms}
+.enter .grid .day:nth-child(25){animation-delay:285ms}
+.enter .grid .day:nth-child(26){animation-delay:294ms}
+.enter .grid .day:nth-child(27){animation-delay:303ms}
+.enter .grid .day:nth-child(28){animation-delay:312ms}
+.enter .grid .day:nth-child(29){animation-delay:321ms}
+.enter .grid .day:nth-child(30){animation-delay:330ms}
+.enter .grid .day:nth-child(31){animation-delay:339ms}
+.enter .grid .day:nth-child(32){animation-delay:348ms}
+.enter .grid .day:nth-child(33){animation-delay:357ms}
+.enter .grid .day:nth-child(34){animation-delay:366ms}
+.enter .grid .day:nth-child(35){animation-delay:375ms}
+.enter .grid .day:nth-child(36){animation-delay:384ms}
+.enter .grid .day:nth-child(37){animation-delay:393ms}
+.enter .grid .day:nth-child(38){animation-delay:402ms}
+.enter .grid .day:nth-child(39){animation-delay:411ms}
+.enter .grid .day:nth-child(40){animation-delay:420ms}
+.enter .grid .day:nth-child(41){animation-delay:429ms}
+.enter .grid .day:nth-child(42){animation-delay:438ms}
+
+/* ================== RTL (иврит, арабский) ================== */
+[dir=rtl] .circle svg,[dir=rtl] .ish{transform:scaleX(-1)}
+[dir=rtl] input[type=time],[dir=rtl] input[type=number],[dir=rtl] input[type=email],[dir=rtl] input[type=password]{direction:ltr;text-align:end}
+[dir=rtl] .dark .tear::before{left:auto;right:-7px}[dir=rtl] .dark .tear::after{right:auto;left:-7px}
+.day{text-align:start}.line .h,.line .m{text-align:end}.fab{right:auto;inset-inline-end:max(18px,calc(50% - 262px))}.day .dots{right:auto;inset-inline-end:7px}
+@media (min-width:760px){.fab{right:auto;inset-inline-end:max(24px,calc(50% - 360px))}}
+@media (min-width:1024px){
+  body{padding-left:0;padding-inline-start:248px}
+  #tabs{left:auto;inset-inline-start:0;border-right:0;border-inline-end:1px solid var(--line)}
+  .fab{right:auto;inset-inline-end:44px}#install{left:auto;right:auto;inset-inline-end:24px}
+  .head .circle:last-child{margin-left:0;margin-inline-start:auto}
+  #tabs .pip{left:auto;inset-inline-start:30px}
+  .ringwrap{width:340px}.now{max-width:520px;margin:0 auto}
+}
+[dir=rtl] .legend{padding-right:0}

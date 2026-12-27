@@ -1,4 +1,4 @@
-const C = "shifts-v9", F = ["./","index.html","style.css","tokens.css","fonts/manrope-cyrillic-wght-normal.woff2","fonts/manrope-latin-wght-normal.woff2","app.js","cloud.js","config.js","vendor/supabase.min.js","manifest.json","icons/icon.svg","icons/icon-192.png","icons/icon-512.png","icons/apple-touch-icon.png"];
+const C = "shifts-v11", F = ["./","index.html","style.css","tokens.css","boot.js","i18n.js","i18n-data.js","fonts/manrope-cyrillic-wght-normal.woff2","fonts/manrope-latin-wght-normal.woff2","app.js","cloud.js","config.js","vendor/supabase.min.js","manifest.json","icons/icon.svg","icons/icon-192.png","icons/icon-512.png","icons/apple-touch-icon.png"];
 self.addEventListener("install", e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(F.map(u => new Request(u, {cache:"reload"}))))); });
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== C).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener("fetch", e => {
