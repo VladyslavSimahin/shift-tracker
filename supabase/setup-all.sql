@@ -308,3 +308,8 @@ begin
   return r;
 end $$;
 notify pgrst, 'reload schema';
+
+-- закрыть проверку подписки от анонимных вызовов (используется только внутри других функций и для вошедших пользователей)
+revoke all on function public.is_premium(uuid) from public, anon;
+grant execute on function public.is_premium(uuid) to authenticated;
+notify pgrst, 'reload schema';
