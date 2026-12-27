@@ -15,7 +15,7 @@ const BENEFITS = ["Несколько работ с разными ставка�
 /* ---- вспомогательное ---- */
 function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
 const tr = m => ({"Invalid login credentials":"Неверная почта или пароль","User already registered":"Такой пользователь уже есть — войдите","Email not confirmed":"Почта не подтверждена — проверьте письмо",
-  "Token has expired or is invalid":"Код неверный или устарел","Password should be at least 6 characters":"Пароль слишком короткий"}[m] || m);
+  "Token has expired or is invalid":"Код неверный или устарел","New password should be different from the old password.":"Новый пароль должен отличаться от старого","Password should be at least 6 characters":"Пароль слишком короткий"}[m] || m);
 const goStripe = u => { if (!/^https:\/\/(checkout|billing)\.stripe\.com\//.test(String(u))) throw new Error("Некорректный адрес оплаты"); location.href = u; };
 async function callFn(name, body) {
   const {data:{session}} = await Cloud.sb.auth.getSession();
@@ -65,7 +65,8 @@ Cloud.init = async () => {
     render();
   } else if (q.get("checkout") === "cancel") history.replaceState({}, "", location.pathname);
 };
-Cloud.afterLogin = async () => { const ok = await Cloud.fetchSub(); if (ok) await Cloud.syncPx(); await Cloud.pull(); };
+Cloud.afterLogin = async () => { try { const r = await Cloud.sb.rpc("is_admin"); Cloud.isAdmin = r.data === true; } catch { Cloud.isAdmin = false; }
+  const ok = await Cloud.fetchSub(); if (ok) await Cloud.syncPx(); await Cloud.pull(); };
 Cloud.fetchSub = async () => {
   const {data, error} = await Cloud.sb.from("subscriptions").select("status,current_period_end,cancel_at_period_end").eq("user_id", Cloud.user.id).maybeSingle();
   if (error) return false;                       // офлайн/ошибка — оставляем прежний статус и кэш
@@ -129,10 +130,20 @@ Cloud.act = async (a) => {
       const {error} = await Cloud.sb.auth.resetPasswordForEmail(email, {redirectTo:location.origin + location.pathname}); if (error) throw error; Cloud.msg = "Письмо для смены пароля отправлено";
     } else if (k === "setpass") {
       if (pass.length < 8) throw new Error("Пароль — минимум 8 символов");
-      const {error} = await Cloud.sb.auth.updateUser({password:pass}); if (error) throw error; Cloud.recovery = false; Cloud.f.pass = ""; go("calendar");
+      const {error} = await Cloud.sb.auth.updateUser({password:pass}); if (error) throw error; Cloud.recovery = false; Cloud.f.pass = ""; Cloud.msg = "Пароль сохранён"; go("account");
     } else if (k === "logout") {
       if (!confirm("Выйти? Данные сохранены в облаке и вернутся при входе.")) { Cloud.busy = false; return render(); }
       await Cloud.flush(); await Cloud.sb.auth.signOut(); db = defaults(); localStorage.setItem(KEY, JSON.stringify(db)); setLS(0); S.job = "all"; S.sjob = S.rjob = S.setJob = null; Cloud.f.pass = ""; localStorage.removeItem(PXKEY); location.reload(); return;
+    } else if (k === "pwd") {
+      const np = Cloud.f.newpass || "";
+      if (np.length < 8 || np.length > 72) throw new Error("Пароль — от 8 до 72 символов");
+      const {error} = await Cloud.sb.auth.updateUser({password:np}); if (error) throw error; Cloud.f.newpass = ""; Cloud.msg = "Пароль изменён";
+    } else if (k === "ticket") {
+      const sj = (Cloud.f.tsub || "").trim(), ms = (Cloud.f.tmsg || "").trim();
+      if (!sj || sj.length > 120) throw new Error("Укажите тему (до 120 символов)");
+      if (!ms || ms.length > 4000) throw new Error("Напишите сообщение (до 4000 символов)");
+      const {error} = await Cloud.sb.from("support_tickets").insert({user_id:Cloud.user.id, email:Cloud.user.email, subject:sj, message:ms}); if (error) throw error;
+      Cloud.f.tsub = Cloud.f.tmsg = ""; Cloud.msg = "Спасибо! Ответим на вашу почту.";
     } else if (k === "subscribe") {
       if (!Cloud.user) { Cloud.busy = false; Cloud.msg = "Сначала войдите или создайте аккаунт"; S.tab = "auth"; return render(); }
       const j = await callFn("create-checkout", {returnUrl:location.origin + location.pathname}); goStripe(j.url); return;
@@ -143,6 +154,7 @@ Cloud.act = async (a) => {
       await callFn("delete-account"); await Cloud.sb.auth.signOut(); localStorage.removeItem(PXKEY); location.reload(); return;
     }
   } catch (e) { Cloud.err = tr(e.message || String(e)); }
+  if (k === "ticket" || k === "pwd") toast(Cloud.err || Cloud.msg);
   done();
 };
 document.addEventListener("input", e => { const f = e.target.dataset && e.target.dataset.f; if (f) Cloud.f[f] = e.target.value; });
@@ -151,10 +163,10 @@ document.addEventListener("input", e => { const f = e.target.dataset && e.target
 const msgBox = () => (Cloud.err ? `<div class="alert err">${esc(Cloud.err)}</div>` : "") + (Cloud.msg ? `<div class="alert ok">${esc(Cloud.msg)}</div>` : "");
 function vAuth() {
   const C = Cloud, b = C.busy ? "disabled" : "";
-  const head = `<div class="head" style="justify-content:flex-start"><button class="circle" data-cact="skip">‹</button><h1 style="text-align:left;margin:0">${C.recovery ? "Новый пароль" : C.mode === "login" ? "Вход" : "Регистрация"}</h1></div>`;
-  if (C.recovery) return `${head}<div class="card"><label class="f" style="margin:0">Новый пароль<input type="password" autocomplete="new-password" maxlength="72" data-f="pass" value="${esc(C.f.pass)}"></label>${msgBox()}<button class="cta" ${b} data-cact="setpass">Сохранить пароль</button></div>`;
-  return `${head}
-  <div class="seg" style="margin-top:12px">${[["login","Вход"],["signup","Регистрация"]].map(([k, l]) => `<button class="${C.mode === k ? "on" : ""}" data-cact="mode:${k}">${l}</button>`).join("")}</div>
+  const head = `<div class="head" style="justify-content:flex-start"><button class="circle" data-cact="skip" aria-label="Назад">${IC.l}</button><h1 style="text-align:left;margin:0">${C.recovery ? "Новый пароль" : C.mode === "login" ? "Вход" : "Регистрация"}</h1></div>`;
+  if (C.recovery) return `<div class="pg narrow">${head}<div class="card"><label class="f" style="margin:0">Новый пароль<input type="password" autocomplete="new-password" maxlength="72" data-f="pass" value="${esc(C.f.pass)}"></label>${msgBox()}<button class="cta" ${b} data-cact="setpass">Сохранить пароль</button></div></div>`;
+  return `<div class="pg narrow">${head}
+  <div class="seg">${[["login","Вход"],["signup","Регистрация"]].map(([k, l]) => `<button class="${C.mode === k ? "on" : ""}" data-cact="mode:${k}">${l}</button>`).join("")}</div>
   <div class="card">
     <label class="f" style="margin:0">Почта<input type="email" autocomplete="email" maxlength="120" data-f="email" value="${esc(C.f.email)}" placeholder="name@example.com"></label>
     <label class="f">Пароль (от 8 символов)<input type="password" autocomplete="${C.mode === "login" ? "current-password" : "new-password"}" maxlength="72" data-f="pass" value="${esc(C.f.pass)}"></label>
@@ -163,18 +175,18 @@ function vAuth() {
     ${C.mode === "login" ? `<button class="link" data-cact="forgot">Забыли пароль?</button>` : ""}
   </div>
   <button class="link" data-cact="skip" style="display:block;margin:6px auto">Продолжить без аккаунта</button>
-  <div class="hint">Аккаунт нужен, чтобы данные были на всех устройствах и чтобы оформить Premium. Без аккаунта данные хранятся только на этом устройстве.</div>`;
+  <div class="hint">Аккаунт нужен, чтобы данные были на всех устройствах и чтобы оформить Premium. Без аккаунта данные хранятся только на этом устройстве.</div></div>`;
 }
 function vPaywall() {
   const why = S.payWhy;
   const act = Cloud.native ? `<div class="hint">Подписка в приложении подключается через App Store / Google Play. Пока оформите её на сайте и войдите тем же аккаунтом.</div>`
     : `<button class="cta" data-cact="subscribe">Оформить Premium — ${esc(CFG.price)}</button>`;
-  return `<div class="head" style="justify-content:flex-start"><button class="circle" data-cact="skip">‹</button><h1 style="text-align:left;margin:0">Premium</h1></div>
-  ${why ? `<div class="sub" style="margin-top:8px">«${esc(why)}» доступно в Premium</div>` : ""}
-  <div class="dark"><small>Подписка</small><div class="big orb" style="font-size:36px">${esc(CFG.price)}</div><small>Отмена в любой момент</small></div>
-  <div class="card">${BENEFITS.map(x => `<div class="line"><i class="d" style="background:var(--or)"></i><span class="n">${x}</span></div>`).join("")}
-    <div class="line"><i class="d" style="background:#bbb"></i><span class="n sub">Бесплатно: одна работа, календарь и учёт смен, синхронизация</span></div></div>
-  ${msgBox()}${act}`;
+  return `<div class="pg narrow"><div class="head" style="justify-content:flex-start"><button class="circle" data-cact="skip" aria-label="Назад">${IC.l}</button><h1 style="text-align:left;margin:0">Premium</h1></div>
+  ${why ? `<div class="sub">«${esc(why)}» доступно в Premium</div>` : ""}
+  <div class="dark"><small>Подписка</small><div class="big orb" style="font-size:38px">${esc(CFG.price)}</div><div class="tear"></div><small>Отмена в любой момент в один клик</small></div>
+  <div class="card">${BENEFITS.map(x => `<div class="line"><i class="d" style="background:var(--brand)"></i><span class="n">${x}</span></div>`).join("")}
+    <div class="line"><i class="d" style="background:var(--line-2)"></i><span class="n sub">Бесплатно: одна работа, календарь и учёт смен, синхронизация</span></div></div>
+  ${msgBox()}${act}<div class="hint" style="text-align:center"><a class="or" href="terms.html">Условия</a> · <a class="or" href="privacy.html">Конфиденциальность</a></div></div>`;
 }
 function vAccount() {
   if (!Cloud.on) return "";
@@ -185,7 +197,18 @@ function vAccount() {
     ${prem && s ? `<div class="sub">${s.cancel_at_period_end ? "Подписка закончится" : "Следующее списание"}: ${new Date(s.current_period_end).toLocaleDateString("ru-RU")}</div>` : ""}
     ${msgBox()}${Cloud.dirty ? `<div class="sub">Синхронизация…</div>` : ""}
     ${prem && s ? (Cloud.native ? "" : `<button class="cta ghost" style="margin-top:12px;padding:14px;font-size:15px" data-cact="portal">Управление подпиской</button>`) : `<button class="cta" style="margin-top:12px;padding:14px;font-size:16px" data-cact="paywall:">Оформить Premium — ${esc(CFG.price)}</button>`}
+    ${Cloud.isAdmin ? `<a class="cta ghost" style="text-align:center;text-decoration:none;margin-top:10px;padding:14px;font-size:15px" href="admin.html">Открыть админку</a>` : ""}
     <button class="cta ghost" style="margin-top:10px;padding:14px;font-size:15px" data-cact="logout">Выйти</button>
     <button class="link" style="color:#c00" data-cact="delete">Удалить аккаунт</button></div>`;
+}
+function vSecurity() {
+  return `<div class="card"><b>Сменить пароль</b><label class="f" style="margin-top:8px">Новый пароль (от 8 символов)<input type="password" autocomplete="new-password" maxlength="72" data-f="newpass" value="${esc(Cloud.f.newpass || "")}"></label>
+    <button class="cta ghost" style="margin-top:12px;padding:14px;font-size:15px" ${Cloud.busy ? "disabled" : ""} data-cact="pwd">Сменить пароль</button></div>`;
+}
+function vSupportForm() {
+  return `<div class="card"><b>Написать в поддержку</b><div class="sub">Нашли ошибку или есть вопрос по расчёту? Ответим на почту ${esc(Cloud.user.email || "")}.</div>
+    <label class="f">Тема<input maxlength="120" data-f="tsub" value="${esc(Cloud.f.tsub || "")}"></label>
+    <label class="f">Сообщение<textarea maxlength="4000" rows="4" data-f="tmsg" style="display:block;width:100%;margin-top:6px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-s);font:inherit;font-size:15px;background:var(--inset);color:var(--ink);resize:vertical">${esc(Cloud.f.tmsg || "")}</textarea></label>
+    <button class="cta" style="margin-top:14px;padding:14px;font-size:16px" ${Cloud.busy ? "disabled" : ""} data-cact="ticket">Отправить</button></div>`;
 }
 const lockedCard = name => `<div class="card"><b>🔒 ${name}</b><div class="sub">Доступно в Premium. Сейчас шабат считается по фиксированному времени из настроек.</div><button class="link" data-cact="paywall:${name}">Открыть Premium</button></div>`;

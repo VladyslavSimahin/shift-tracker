@@ -13,6 +13,15 @@
 
 **Кто подписан:** Supabase → SQL Editor → `select * from v_subscribers;` (почта, статус, дата окончания) и `select * from v_stats;` (всего / premium / отменяют). Через API эти виды недоступны.
 
+## 1b. Админка и поддержка
+1. SQL Editor → выполнить `supabase/admin.sql` (после `schema.sql`).
+2. Зарегистрируйтесь в приложении своей почтой, затем в SQL Editor выполните (один раз):
+   `insert into public.admins(user_id) select id from auth.users where email = 'ВАША_ПОЧТА';`
+3. `supabase functions deploy delete-account` (функция обновлена: администратор может удалять аккаунты).
+4. Откройте `https://<ваш-сайт>/admin.html`, войдите. Там: обзор (доход, регистрации), люди (поиск, выдача/отзыв Premium, удаление), поддержка, журнал действий.
+5. Включите для админского аккаунта двухфакторную защиту (Supabase → Authentication → MFA) и не используйте этот пароль нигде больше.
+6. В `config.js` заполните `priceValue` (число для оценки дохода), `supportEmail` и `operator` — они попадут на юридические страницы и в подвал лендинга.
+
 ## 2. Stripe (подписка на сайте)
 1. Stripe Dashboard → Product catalog → создать продукт «Premium» с ценой Recurring / Monthly. Скопировать **Price ID** (`price_...`).
 2. Settings → Billing → **Customer portal**: включить (отмена подписки, смена карты).

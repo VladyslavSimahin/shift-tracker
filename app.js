@@ -1,4 +1,8 @@
 "use strict";
+/* новый посетитель сайта (не установленное приложение, нет данных) сначала видит описание сервиса */
+try { const q = new URLSearchParams(location.search), sa = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  if (q.has("app") || sa) localStorage.setItem("shifts.seen", "1");
+  else if (!localStorage.getItem("shifts.seen") && !localStorage.getItem("shifts.v1") && !(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()) && location.protocol.startsWith("http")) location.replace("welcome.html"); } catch (e) {}
 if (window.top !== window.self) { document.documentElement.style.display = "none"; try { window.top.location = window.location.href; } catch (e) {} }
 /* ---------- данные ---------- */
 const KEY = "shifts.v1";
@@ -98,6 +102,10 @@ const fmtM = (v, dec=false) => {
 };
 const sh = "₪";
 const $ = (s, r=document) => r.querySelector(s);
+const IC = {l:'<svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>', r:'<svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg>', plus:'<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>', gear:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5h0a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>'};
+let toastT;
+function toast(msg) { let t = document.getElementById("toast"); if (!t) { t = document.createElement("div"); t.id = "toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
+  t.textContent = msg; void t.offsetWidth; t.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 2600); }
 const esc = s => String(s).replace(/[&<>"'`]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;","`":"&#96;"}[c]));
 
 /* ---------- расчёт ---------- */
@@ -220,10 +228,10 @@ function vCalendar() {
   for (let d = 1; d <= n; d++) {
     const key = `${y}-${pad(m+1)}-${pad(d)}`, dow = (first + d - 1) % 7;
     const infos = curJobs().map(job => ({job, i:dayInfo(key, job)})).filter(x => x.i);
-    let cls = "day", hrs = "—", dots = "";
+    let cls = "day", hrs = "—", dots = "", money = 0;
     if (infos.length) {
       const cs = infos.map(x => calc(key, x.i.shift, x.job)), c = {net:0, h:{100:0,125:0,150:0,200:0}};
-      cs.forEach(q => { c.net += q.net; for (const k in q.h) c.h[k] += q.h[k]; });
+      cs.forEach(q => { money += q.pay; c.net += q.net; for (const k in q.h) c.h[k] += q.h[k]; });
       hrs = fmtH(c.net) + nb + "ч";
       dots = dotsFor(infos);
       if (infos.every(x => x.i.plan)) cls += " plan";
@@ -232,26 +240,27 @@ function vCalendar() {
       else if (dow === 5 && c.h[150] > 0) cls += " fri";
     } else cls += " empty";
     if (key === tk) cls += " today";
-    cells += `<button class="${cls}" data-day="${key}">${d}${dots}<small>${hrs}</small></button>`;
+    cells += `<button class="${cls}" data-day="${key}" aria-label="${d} ${MON_GEN[m]}">${d}${dots}<small>${hrs}</small>${money ? `<em>${sh}${nb}${fmtM(money)}</em>` : ""}</button>`;
   }
-  return `
-  <div class="head"><button class="circle" data-nav="-1">‹</button><h1>${MONTHS[m]} ${y}</h1><button class="circle" data-nav="1">›</button></div>
-  ${jobChips("data-job", S.job, true)}
-  <div class="dark"><small>${title}</small>
+  return `<div class="pg cal">
+  <div class="c-head"><div class="head"><button class="circle" data-nav="-1" aria-label="Предыдущий месяц">${IC.l}</button><h1>${MONTHS[m]} ${y}</h1><button class="circle" data-nav="1" aria-label="Следующий месяц">${IC.r}</button></div>
+  ${jobChips("data-job", S.job, true)}</div>
+  <div class="c-sum"><div class="dark"><small>${title}</small>
     <div class="big">${sh}${nb}${fmtM(a.pay)}</div>
+    <div class="tear"></div>
     <div class="bar"><i style="width:${pct}%"></i></div>
-    ${f.planPay>0.5 ? `<div style="text-align:right;margin-top:8px;font-size:14px" class="orb">прогноз ${sh}${nb}${fmtM(f.pay)}</div>` : ``}
+    ${f.planPay>0.5 ? `<div class="fc"><small>впереди по плану</small><span class="orb">прогноз ${sh}${nb}${fmtM(f.pay)}</span></div>` : ``}
   </div>
-  <div class="row" style="margin-top:12px">
-    <div class="card stat" style="margin:0"><b>${fmtH(a.net)}</b><span>часов чистыми</span></div>
-    <div class="card stat" style="margin:0"><b>${a.shifts}</b><span>смен</span></div>
-    <div class="card stat" style="margin:0"><b class="or">${fmtH(a.hi)}</b><span>часов 125–150%</span></div>
-  </div>
-  <div class="dow">${DOW_SH.map((d,i)=>`<span class="${i>=5?"o":""}">${d}</span>`).join("")}</div>
+  <div class="stats3">
+    <div class="card stat"><b>${fmtH(a.net)}</b><span>часов чистыми</span></div>
+    <div class="card stat"><b>${a.shifts}</b><span>смен</span></div>
+    <div class="card stat"><b class="or">${fmtH(a.hi)}</b><span>часов 125–150%</span></div>
+  </div></div>
+  <div class="c-grid"><div class="dow">${DOW_SH.map((d,i)=>`<span class="${i>=5?"o":""}">${d}</span>`).join("")}</div>
   <div class="grid">${cells}</div>
-  <div class="legend"><span><i></i>100%</span><span><i style="background:var(--peach);border-color:var(--peach)"></i>Пт: 150% с шабата</span><span><i style="background:var(--or);border-color:var(--or)"></i>Сб 150%</span><span><i style="border-style:dashed"></i>План</span></div>
-  ${anyShifts() ? "" : `<div class="hint">Пока нет записей. Нажмите на день или «+», чтобы добавить смену — или загрузите пример в <a href="#" data-act="settings" class="or">настройках</a>.</div>`}
-  <button class="fab" data-act="add">+</button>`;
+  <div class="legend"><span><i></i>100%</span><span><i style="background:var(--fri);box-shadow:none"></i>Пт: 150% с шабата</span><span><i style="background:var(--brand);box-shadow:none"></i>Сб 150%</span><span><i style="border-style:dashed"></i>План</span></div>
+  ${anyShifts() ? "" : `<div class="card empty-note" style="margin-top:16px"><b>Пока нет смен</b><div class="sub" style="margin:6px 0 12px">Нажмите на любой день или на «+», чтобы добавить первую смену.</div><button class="link" data-act="demo">Показать на примере</button></div>`}</div>
+  <button class="fab" data-act="add" aria-label="Добавить смену">${IC.plus}</button></div>`;
 }
 
 function vShift() {
@@ -272,26 +281,26 @@ function vShift() {
   if (c.h[200]) seg += `<div class="k200" style="width:${pc(c.h[200]*60)}%">200%</div>`;
   const entry = (c.iv && sabAt > 0) ? `<span class="or">шабат с ${absToStr(c.iv.s).slice(3)}</span>` : "";
   const line = (cls, name, h, m) => `<div class="line"><i class="d ${cls}"></i><span class="n">${name}</span><span class="h">${h}</span><span class="m">${m}</span></div>`;
-  let rows = line("", "Всего на смене", fmtH(c.total)+nb+"ч", "").replace('class="d "','class="d" style="background:#eee"');
+  let rows = line("", "Всего на смене", fmtH(c.total)+nb+"ч", "").replace('class="d "','class="d" style="background:var(--inset)"');
   if (brkMin) rows += line("kbr", "Перерыв", "−"+brkMin+nb+"мин", "");
   if (c.h[100]) rows += line("k100", "Ставка 100%", fmtH(c.h[100])+nb+"ч", sh+nb+fmtM(c.money[100],true));
   if (c.h[125]) rows += line("k125", "Сверхурочные 125%", fmtH(c.h[125])+nb+"ч", sh+nb+fmtM(c.money[125],true));
   if (c.h[150]) rows += line("k150", s.holiday ? "Праздник 150%" : "Шабат/сверх. 150%", fmtH(c.h[150])+nb+"ч", sh+nb+fmtM(c.money[150],true));
   if (c.h[200]) rows += line("k200", "Выборы 200%", fmtH(c.h[200])+nb+"ч", sh+nb+fmtM(c.money[200],true));
-  return `
-  <div class="head" style="justify-content:flex-start"><button class="circle" data-act="back">‹</button>
-    <div><h1 style="margin:0;font-size:24px">${DOW_FULL[d.getDay()]}, ${d.getDate()} ${MON_GEN[d.getMonth()]}</h1><div class="sub">${esc(job.name)}${job.workplace && job.workplace !== job.name ? " · "+esc(job.workplace) : ""}</div></div></div>
-  ${jobChips("data-sjob", S.sjob, false)}
-  <div class="row" style="margin-top:14px">
+  return `<div class="pg shift"><div class="s-head">
+  <div class="head" style="justify-content:flex-start"><button class="circle" data-act="back" aria-label="Назад">${IC.l}</button>
+    <div style="margin-right:auto"><h1 style="margin:0;font-size:24px;text-align:left">${DOW_FULL[d.getDay()]}, ${d.getDate()} ${MON_GEN[d.getMonth()]}</h1><div class="sub">${esc(job.name)}${job.workplace && job.workplace !== job.name ? " · "+esc(job.workplace) : ""}</div></div></div>
+  ${jobChips("data-sjob", S.sjob, false)}</div>
+  <div class="s-time"><div class="row">
     <label class="timebox"><span>Начало</span><input type="time" id="t-start" value="${s.start}"></label>
     <label class="timebox"><span>Конец</span><input type="time" id="t-end" value="${s.end}"></label>
   </div>
-  <div class="card"><div class="between sub"><span>${s.start}</span>${entry}<span>${s.end}</span></div>
+  <div class="card" style="margin-top:12px"><div class="between sub"><span>${s.start}</span>${entry}<span>${s.end}</span></div>
     <div class="tl">${seg || ""}</div>
     ${brkMin ? `<div class="sub">Штриховка — перерыв ${brkMin} мин (вычитается автоматически)</div>` : ""}</div>
-  <div class="card" style="padding:6px 16px">${rows}
-    <div class="line total"><span class="n">Итого за смену</span><span class="m" style="width:auto">${sh}${nb}${fmtM(c.pay,true)}</span></div></div>
-  <div class="sub" style="margin-top:14px">Перерыв (неоплачиваемый)</div>
+  <div class="card" style="padding:6px 16px;margin-top:12px">${rows}
+    <div class="line total"><span class="n">Итого за смену</span><span class="m" style="width:auto">${sh}${nb}${fmtM(c.pay,true)}</span></div></div></div>
+  <div class="s-side"><div class="sub" style="margin-top:14px">Перерыв (неоплачиваемый)</div>
   <div class="chips" style="margin:8px 0 4px">${[0,15,25,30,45,60].map(v=>`<button class="chip ${+s.brk===v?"on":""}" data-brk="${v}">${v?v+nb+"мин":"Нет"}</button>`).join("")}<button class="chip ${[0,15,25,30,45,60].includes(+s.brk)?"":"on"}" data-brk="custom">${[0,15,25,30,45,60].includes(+s.brk)?"Своё":s.brk+nb+"мин"}</button></div>
   ${sabCard(k, s, c)}
   <div class="chips">
@@ -301,7 +310,7 @@ function vShift() {
   </div>
   <div class="hint">Ставка ${sh}${st.rate}/ч · 100% первые ${st.normH}${nb}ч, 125% следующие ${st.otH}${nb}ч, дальше 150%</div>
   <button class="cta" data-act="save">Сохранить смену</button>
-  ${S.exists ? `<button class="cta ghost" data-act="del">Удалить смену</button>` : ""}`;
+  ${S.exists ? `<button class="cta ghost danger" data-act="del">Удалить смену</button>` : ""}</div></div>`;
 }
 
 function sabCard() { return lockedCard("Проверка шабата"); }
@@ -310,25 +319,25 @@ function vStats() { S.payWhy = "Статистика"; return vPaywall(); }
 function vRecon() { S.payWhy = "Сверка с תלוש"; return vPaywall(); }
 
 function sabTable() { return ""; }
-function settingsJobTabs() { return `<div class="sub" style="margin-top:14px">Работа</div><div class="jchips"><button class="jchip" data-cact="paywall:Несколько работ">🔒 + Добавить работу</button></div>`; }
+function settingsJobTabs() { return `<div class="card"><b>Работы</b><div class="jchips" style="margin:10px 0 0;padding:0"><button class="jchip" data-cact="paywall:Несколько работ">🔒 + Добавить работу</button></div></div>`; }
 function settingsJobDel() { return ""; }
 function sabSettings() { return `<div class="card"><b>Шабат и праздники</b>
     <div class="hint">🔒 Авто-время шабата (Hebcal) и проверка — в Premium. Сейчас используется фиксированное время.</div>
     <div class="row"><label class="f">Вход шабата (пт)<input type="time" data-set="sabIn" value="${db.settings.sabIn}"></label><label class="f">Выход шабата (сб)<input type="time" data-set="sabOut" value="${db.settings.sabOut}"></label></div></div>`; }
 function vProfile() {
-  if (!Cloud.on) return `<h1>Аккаунт</h1><div class="card"><b>Вход пока недоступен</b><div class="sub" style="margin-top:6px">Облачные аккаунты и подписка ещё не подключены. Данные хранятся на этом устройстве.</div></div>`;
+  if (!Cloud.on) return `<div class="pg narrow"><h1>Аккаунт</h1><div class="card"><b>Вход пока недоступен</b><div class="sub" style="margin-top:6px">Облачные аккаунты и подписка ещё не подключены. Данные хранятся на этом устройстве.</div></div>${legalLinks()}</div>`;
   if (!Cloud.user) return vAuth();
-  return `<h1>Профиль</h1>${vAccount()}${isPremium() ? "" : `<div class="card"><b>Что даёт Premium</b>${BENEFITS.map(x => `<div class="line"><i class="d" style="background:var(--or)"></i><span class="n">${x}</span></div>`).join("")}</div>`}`;
+  return `<div class="pg narrow"><h1>Профиль</h1>${vAccount()}${vSupportForm()}${vSecurity()}${isPremium() ? "" : `<div class="card"><b>Что даёт Premium</b>${BENEFITS.map(x => `<div class="line"><i class="d" style="background:var(--or)"></i><span class="n">${x}</span></div>`).join("")}</div>`}${legalLinks()}</div>`;
 }
+function legalLinks() { return `<div class="hint" style="text-align:center"><a class="or" href="privacy.html">Конфиденциальность</a> · <a class="or" href="terms.html">Условия</a> · <a class="or" href="welcome.html">О сервисе</a></div>`; }
 function setJob() { if (!S.setJob || !db.jobs.some(j => j.id === S.setJob)) S.setJob = db.jobs[0].id; return J(S.setJob); }
 function vSettings() {
   const st = db.settings, j = setJob();
   const tplRow = i => { const t = j.tpl[i]; return `<div class="between" style="gap:6px;margin-top:10px"><label style="width:34px"><input type="checkbox" data-tplon="${i}" ${t?"checked":""}> </label><b style="width:28px">${DOW_SH[i]}</b>
     <input type="time" data-tpl="${i}.start" value="${t?t.start:"08:00"}" ${t?"":"disabled"}><input type="time" data-tpl="${i}.end" value="${t?t.end:"17:00"}" ${t?"":"disabled"}>
     <input type="number" min="0" max="180" step="5" style="width:64px" data-tpl="${i}.brk" value="${t?t.brk:0}" ${t?"":"disabled"} title="перерыв, мин"></div>`; };
-  return `
-  <div class="head" style="justify-content:flex-start"><button class="circle" data-act="back">‹</button><h1 style="text-align:left;margin:0">Настройки</h1></div>
-  <div style="margin-top:12px">${vAccount()}</div>
+  return `<div class="pg"><div class="head" style="justify-content:flex-start"><button class="circle" data-act="back" aria-label="Назад">${IC.l}</button><h1 style="text-align:left;margin:0">Настройки</h1></div>
+  <div class="masonry">${vAccount()}
   ${settingsJobTabs(j)}
   <div class="card"><label class="f" style="margin:0">Название<input data-jset="name" value="${esc(j.name)}" placeholder="например: Кафе"></label>
     <div class="row"><label class="f">Ставка, ${sh}/ч<input type="number" step="0.01" inputmode="decimal" data-jset="rate" value="${j.rate}"></label>
@@ -347,10 +356,24 @@ function vSettings() {
     <button class="cta ghost" style="margin-top:10px;padding:14px;font-size:15px" data-act="import">${isPremium() ? "" : "🔒 "}Импорт из файла (JSON, CSV)</button>
     <button class="link" data-act="csvtpl">Скачать шаблон CSV</button>
     <input type="file" id="imp" accept=".json,.csv,application/json,text/csv" hidden>
-    <button class="cta ghost" style="margin-top:10px;padding:14px;font-size:15px;color:#c00" data-act="wipe">Удалить все данные</button></div>
+    <button class="cta ghost danger" style="margin-top:10px;padding:14px;font-size:15px" data-act="wipe">Удалить все данные</button></div>
   ${standalone() ? "" : `<button class="cta ghost" style="margin-top:12px;padding:14px;font-size:15px" data-inst-open="1">Как добавить на главный экран</button>`}
-  <div class="hint">${Cloud.user ? "Данные синхронизируются с облаком." : "Данные хранятся только на этом устройстве (localStorage)."}</div>`;
+  </div><div class="hint">${Cloud.user ? "Данные синхронизируются с облаком." : "Данные хранятся только на этом устройстве."}</div>${legalLinks()}</div>`;
 }
+
+/* ---------- первый запуск ---------- */
+function maybeOnboard() {
+  if (document.querySelector(".modal") || S.tab !== "calendar" || localStorage.getItem("shifts.onb") || anyShifts()) return;
+  const m = document.createElement("div"); m.className = "modal"; m.setAttribute("role", "dialog"); m.setAttribute("aria-modal", "true");
+  m.innerHTML = `<div class="sheet"><h2>Добро пожаловать</h2><div class="sub">Два вопроса, чтобы считать точно. Всё можно поменять в настройках.</div>
+    <label class="f">Как назвать работу<input id="ob-name" maxlength="60" placeholder="например: Кафе" autocomplete="off"></label>
+    <label class="f">Ставка в час, ${sh}<input id="ob-rate" type="number" step="0.01" inputmode="decimal" placeholder="45"></label>
+    <button class="cta" data-ob="ok">Начать</button><button class="link" style="display:block;margin:6px auto 0" data-ob="skip">Пропустить</button></div>`;
+  document.body.appendChild(m); setTimeout(() => { const i = document.getElementById("ob-name"); i && i.focus(); }, 60);
+}
+document.addEventListener("click", e => { const t = e.target.closest("[data-ob]"); if (!t) return;
+  if (t.dataset.ob === "ok") { const j = db.jobs[0], n = document.getElementById("ob-name").value.trim(), r = +document.getElementById("ob-rate").value; if (n) j.name = n.slice(0, 60); if (r > 0 && r < 10000) j.rate = r; save(); }
+  localStorage.setItem("shifts.onb", "1"); document.querySelector(".modal").remove(); render(); });
 
 /* ---------- рендер и события ---------- */
 function syncSab() {}
@@ -363,6 +386,7 @@ function render() {
   ab.classList.toggle("logged", lg); ab.classList.toggle("prem", pr);
   document.getElementById("tab-account-l").textContent = pr ? "Premium" : lg ? "Профиль" : "Вход";
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tabOn));
+  maybeOnboard();
 }
 
 document.addEventListener("click", e => {
@@ -392,11 +416,11 @@ document.addEventListener("click", e => {
     settings: () => { S.tab = "settings"; render(); window.scrollTo(0,0); },
     save: () => {
       const s = {...S.draft}; if (!s.note) delete s.note; if (!s.sabIn) delete s.sabIn; if (!s.sabOut) delete s.sabOut; if (!s.holiday) delete s.holiday; if (!s.election) delete s.election;
-      J(S.sjob).shifts[S.date] = s; save();
+      J(S.sjob).shifts[S.date] = s; save(); toast("Смена сохранена");
       const d = pkey(S.date); S.y = d.getFullYear(); S.m = d.getMonth(); go("calendar");
     },
     del: () => { if (confirm("Удалить смену?")) { delete J(S.sjob).shifts[S.date]; save(); go("calendar"); } },
-    demo: () => { loadDemo(); alert("Пример данных загружен"); go("calendar"); },
+    demo: () => { loadDemo(); toast("Пример данных загружен"); go("calendar"); },
     wipe: () => { if (confirm("Удалить ВСЕ данные?")) { db = defaults(); save(); go("calendar"); } },
     export: () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 1)], {type:"application/json"})); a.download = `shifts-${todayKey()}.json`; a.click(); },
     import: () => importPick(),

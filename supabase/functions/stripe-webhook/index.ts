@@ -25,6 +25,7 @@ Deno.serve(async (req) => {
       user_id: userId,
       stripe_customer_id: customer,
       stripe_subscription_id: sub.id,
+      source: "stripe",
       status: sub.status, // active | trialing | past_due | canceled | ...
       current_period_end: new Date(sub.current_period_end * 1000).toISOString(),
       cancel_at_period_end: sub.cancel_at_period_end,
