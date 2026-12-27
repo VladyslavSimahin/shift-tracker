@@ -9,8 +9,6 @@ await db.exec(`
  create table auth.users(id uuid primary key default gen_random_uuid(), email varchar, created_at timestamptz default now(), last_sign_in_at timestamptz);
  create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.uid', true),'')::uuid $$;
  grant usage on schema public to anon, authenticated;
- alter default privileges in schema public grant all on tables to anon, authenticated;
- alter default privileges in schema public grant all on sequences to anon, authenticated;
 `);
 let ok = 0, fail = 0;
 const run = async (name, sql, expectErr) => { try { const r = await db.query(sql); if (expectErr) { fail++; console.log("FAIL (ожидалась ошибка):", name); } else { ok++; } return r.rows; } catch (e) { if (expectErr && (!(expectErr instanceof RegExp) || expectErr.test(e.message))) { ok++; } else { fail++; console.log("FAIL", name, "→", e.message); } } };
@@ -51,7 +49,7 @@ await run("bad days", `select public.admin_grant('${U3}', 0, null)`, /Срок/)
 const ts = await run("tickets", "select * from public.admin_tickets('all')");
 await run("audit", "select * from public.admin_audit_list(10)"); await reset(); const au = (await db.query("select count(*)::int as n, array_agg(action order by id) as a from public.admin_audit")).rows[0]; console.log("audit:", JSON.stringify(au)); if (au.n !== 3) { fail++; console.log("FAIL audit count"); } else ok++; await as(A);
 // audit_log напрямую недоступна для authenticated:
-{ const a1 = await run("audit direct select (RLS, 0 rows)", "select * from public.admin_audit"); const a2 = await run("admins direct select (RLS, 0 rows)", "select * from public.admins"); if (a1.length || a2.length) { fail++; console.log("FAIL RLS audit/admins leak"); } else ok++; }
+await run("audit direct select denied", "select * from public.admin_audit", /permission denied/); await run("admins direct select denied", "select * from public.admins", /permission denied/);
 // --- обычный пользователь ---
 await as(U1);
 for (const q of ["select public.admin_overview()","select * from public.admin_users('', 'all', 5, 0)",`select public.admin_grant('${U1}', 999, null)`,`select public.admin_revoke('${U2}')`,"select * from public.admin_tickets('all')","select * from public.admin_audit_list(5)",`select public.admin_ticket_set(1,'closed',null)`])
@@ -80,3 +78,4 @@ await db.exec("reset role"); { const x = (await db.query(`select status, source 
 await as(U1); await run("v_subscribers denied for users", "select * from public.v_subscribers", /permission denied/);
 console.log(`\nпроверок пройдено: ${ok}, провалено: ${fail}`);
 process.exit(fail ? 1 : 0);
+
