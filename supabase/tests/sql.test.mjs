@@ -55,8 +55,8 @@ await as(U1);
 for (const q of ["select public.admin_overview()","select * from public.admin_users('', 'all', 5, 0)",`select public.admin_grant('${U1}', 999, null)`,`select public.admin_revoke('${U2}')`,"select * from public.admin_tickets('all')","select * from public.admin_audit_list(5)",`select public.admin_ticket_set(1,'closed',null)`])
   await run("user denied: " + q.slice(0,40), q, /forbidden/);
 await run("is_admin false", "select public.is_admin() as a").then(r => { if (r[0].a !== false) { fail++; console.log("FAIL is_admin"); } else ok++; });
-await run("user update own subscription (RLS → 0 rows)", `update public.subscriptions set status='canceled', source='manual' where user_id='${U1}'`);
-await run("user can't insert subscription", `insert into public.subscriptions(user_id,status,current_period_end) values ('${U3}','active',now()+interval '9 days')`, /row-level security/);
+await run("user update own subscription denied", `update public.subscriptions set status='canceled', source='manual' where user_id='${U1}'`, /permission denied/);
+await run("user can't insert subscription", `insert into public.subscriptions(user_id,status,current_period_end) values ('${U3}','active',now()+interval '9 days')`, /permission denied/);
 await run("ticket insert own", `insert into public.support_tickets(user_id,email,subject,message) values ('${U1}','anna@x.com','Вопрос','Текст')`);
 await run("ticket insert for other", `insert into public.support_tickets(user_id,email,subject,message) values ('${U2}','b','s','m')`, /row-level security/);
 await run("ticket self-answer denied", `insert into public.support_tickets(user_id,email,subject,message,status) values ('${U1}','a','s','m','closed')`, /row-level security/);
